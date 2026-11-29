@@ -157,5 +157,35 @@
     })();
   </script>
   <script src="./modules/caisse.js"></script>
+<script id="cheer-caisse-tab-guard">
+(function(){
+  "use strict";
+  function forceCaisseView(){
+    var h = String(window.location.hash || "").toLowerCase();
+    if (h.indexOf("/pos/caisse") === -1) return;
+    var vc = document.getElementById("view-caisse");
+    if (vc){ vc.classList.remove("hidden"); vc.style.display = "block"; }
+    var hub = document.getElementById("pos-hub-panel");
+    if (hub){ hub.classList.add("hidden"); }
+    if (window.LexWalletModules && window.LexWalletModules.caisse && typeof window.LexWalletModules.caisse.openCaisse === "function"){
+      try { window.LexWalletModules.caisse.openCaisse(); } catch(_){}
+    }
+  }
+  document.addEventListener("click", function(ev){
+    var el = ev.target && ev.target.closest ? ev.target.closest("a,button,[role=tab]") : null;
+    if (!el) return;
+    var href = String(el.getAttribute("href") || "").toLowerCase();
+    var txt = String(el.textContent || "").trim().toLowerCase();
+    if (href.indexOf("/pos/caisse") !== -1 || txt === "caisse" || txt.indexOf("caisse (#/pos/caisse)") !== -1){
+      window.location.hash = "#/POS/caisse";
+      setTimeout(forceCaisseView, 30);
+      setTimeout(forceCaisseView, 180);
+    }
+  }, true);
+  window.addEventListener("hashchange", function(){ setTimeout(forceCaisseView, 20); });
+  if (document.readyState !== "loading") setTimeout(forceCaisseView, 50);
+  else document.addEventListener("DOMContentLoaded", function(){ setTimeout(forceCaisseView, 50); });
+})();
+</script>
 </body>
 </html>
