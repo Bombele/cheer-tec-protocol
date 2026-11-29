@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>lexwallet.app</title>
+    <title>Cheer Tec écosystèmes</title>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-950 text-white font-sans antialiased min-h-screen p-4 md:p-8 pb-24">
@@ -11,8 +11,8 @@
 
         <header class="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-slate-800 pb-4 gap-3 font-mono text-xs">
             <div>
-                <h1 class="text-lg md:text-2xl font-bold text-sky-400">lexwallet.app</h1>
-                <p id="route-url-display" class="text-amber-300 font-bold">Route active : https://lexwallet.app/#/</p>
+                <h1 class="text-lg md:text-2xl font-bold text-sky-400">Cheer Tec écosystèmes</h1>
+                <p id="route-url-display" class="text-amber-300 font-bold">Cheer Tec écosystèmes • https://lexwallet.app/#/</p>
                 <p id="header-context-label" class="text-[11px] text-slate-400">Authentification requise</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -1118,7 +1118,7 @@
             } else if (sessionState.authenticated && clean === '/') {
                 clean = sessionState.role === 'holding' ? '/POS/holding-kyc' : '/POS';
             }
-            document.getElementById('route-url-display').innerText = `Route active : https://lexwallet.app#${clean}`;
+            document.getElementById('route-url-display').innerText = `Cheer Tec écosystèmes • https://lexwallet.app#${clean}`;
 
             const views = {
                 home: document.getElementById('view-home'),
@@ -5012,6 +5012,7 @@
   setTimeout(unlockWorkspaceNow, 50);
 })();
 </script>
+  <script src="./modules/nav-sync.js"></script>
 </body>
 </html>
   <script src="modules/auth-session.js"></script>
