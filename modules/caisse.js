@@ -1,12 +1,12 @@
-/* Module alimente : onglet Caisse & #/POS/caisse (Point Zero), catalogue complet (28 articles) et evenement cheer:sale_validated */
+/* Module alimente : onglet Caisse & #/POS/caisse (Point Zero), catalogue complet (28 articles), QR tracabilite & cheer:sale_validated */
 (function () {
   "use strict";
 
   var TENANT_ID = "CHEER-FLAGSHIP-01";
   var ADMIN_EMAIL = "cbltec@proton.me";
-  var MAX_LEDGER_ITEMS = 250;
-  var MAX_AUDIT_ITEMS = 200;
-  var CLICK_DEBOUNCE_MS = 110;
+  var MAX_LEDGER_ITEMS = 500;
+  var MAX_AUDIT_ITEMS = 300;
+  var CLICK_DEBOUNCE_MS = 90;
   var WATCHDOG_MAX_MS = 12000;
   var WATCHDOG_INTERVAL_MS = 350;
 
@@ -14,10 +14,10 @@
     cart: "lexwallet_caisse_pz_cart_v1",
     ledger: "cheer_pos_ledger_v159",
     audit: "lexwallet_caisse_pz_audit_v1",
-    forcedRoute: "lexwallet_caisse_pz_forced_route_v1"
+    forcedRoute: "lexwallet_caisse_pz_forced_route_v1",
+    lastTicket: "lexwallet_caisse_pz_last_ticket_v1"
   };
 
-  /* Catalogue complet (28 articles : Burgers, Melts, Street Food, Accompagnements, Sauces, Desserts, Boissons, Vins) */
   var CATALOG_ITEMS = Object.freeze([
     { sku: "CC-BURG-01", cat: "Burgers", name: "Burger Boeuf Cheddar (BBQ Smokey)", ttc: 11.50, cogs: 3.40, vatPlace: 0.12, vatTakeout: 0.06, bom: [{ sku: "PAIN-BRIOCHE", qty: 1 }, { sku: "BOEUF-HACHE-150G", qty: 1 }, { sku: "CHEDDAR-MATURE", qty: 0.12 }, { sku: "SAUCE-BBQ-SMOKEY", qty: 0.04 }] },
     { sku: "CC-BURG-02", cat: "Burgers", name: "Burger Boeuf Raclette", ttc: 13.00, cogs: 3.90, vatPlace: 0.12, vatTakeout: 0.06, bom: [{ sku: "PAIN-BRIOCHE", qty: 1 }, { sku: "BOEUF-HACHE-150G", qty: 1 }, { sku: "RACLETTE-FERMIERE", qty: 0.14 }] },
@@ -147,19 +147,9 @@
       }
     } catch (_) {}
 
-    try {
-      if (window.history && typeof window.history.replaceState === "function") {
-        window.history.replaceState(window.history.state, "", "#" + target);
-      }
-    } catch (_) {}
-
     if (typeof window.renderRoute === "function") {
       try { window.renderRoute(target); } catch (_) {}
     }
-
-    try {
-      window.dispatchEvent(new CustomEvent("cheer:pos:route-changed", { detail: { route: target } }));
-    } catch (_) {}
 
     renderCaissePointZero();
   }
@@ -171,7 +161,8 @@
     voucher: null,
     lastTapMs: 0,
     busy: false,
-    lastTicket: null,
+    checkoutOpen: false,
+    lastTicket: safeReadJson(STORAGE_KEYS.lastTicket, null),
     cart: Array.isArray(safeReadJson(STORAGE_KEYS.cart, [])) ? safeReadJson(STORAGE_KEYS.cart, []) : [],
     ledger: safeReadJson(STORAGE_KEYS.ledger, { sales: [], stock_movements: [], pnl_entries: [] }),
     audit: Array.isArray(safeReadJson(STORAGE_KEYS.audit, [])) ? safeReadJson(STORAGE_KEYS.audit, []) : []
@@ -273,6 +264,9 @@
     };
     window.CHEER_LAST_TICKET = state.lastTicket;
     safeWriteJson(STORAGE_KEYS.cart, state.cart);
+    if (state.lastTicket) {
+      safeWriteJson(STORAGE_KEYS.lastTicket, state.lastTicket);
+    }
 
     try {
       window.dispatchEvent(new CustomEvent(eventName, {
@@ -334,6 +328,7 @@
     state.cart = [];
     state.discountPct = 0;
     state.voucher = null;
+    state.checkoutOpen = false;
     appendAuditLog("CART_CLEARED", { tenantId: TENANT_ID });
     syncGlobalsAndEmit("cheer:pos:cart-updated", { cleared: true });
     renderCaissePointZero();
@@ -342,8 +337,8 @@
   function drawQrOnCanvas(canvas, payloadStr) {
     if (!canvas || !canvas.getContext) return;
     var ctx = canvas.getContext("2d");
-    var size = 21;
-    var cell = 7;
+    var size = 25;
+    var cell = 6;
     canvas.width = size * cell;
     canvas.height = size * cell;
     ctx.fillStyle = "#ffffff";
@@ -375,7 +370,7 @@
       for (var c = 0; c < size; c += 1) {
         var finderZone = (r < 8 && c < 8) || (r < 8 && c >= size - 8) || (r >= size - 8 && c < 8);
         if (finderZone) continue;
-        var bit = ((h ^ (r * 73 + c * 19)) >>> ((r + c) % 24)) & 1;
+        var bit = ((h ^ (r * 97 + c * 31 + i)) >>> ((r + c) % 24)) & 1;
         if (bit === 1) ctx.fillRect(c * cell, r * cell, cell, cell);
       }
     }
@@ -394,7 +389,7 @@
           txId: saleRecord.id,
           sku: bom[b].sku,
           sourceItemSku: line.sku,
-          name: line.name,
+          sourceItemName: line.name,
           delta_qty: -consQty,
           unit_cogs: Number(line.cogs || 0),
           ts: saleRecord.timestamp
@@ -412,6 +407,7 @@
       cogs: totals.cogsTotal,
       gross_margin: totals.grossMargin,
       sale_type: state.saleMode,
+      items_count: totals.itemCount,
       ts: saleRecord.timestamp
     });
     state.ledger.pnl_entries = state.ledger.pnl_entries.slice(0, MAX_LEDGER_ITEMS);
@@ -423,7 +419,8 @@
       totalTtc: totals.totalTtc,
       netHt: totals.netHt,
       vatAmount: totals.vatAmount,
-      cogsTotal: totals.cogsTotal
+      cogsTotal: totals.cogsTotal,
+      traceability: saleRecord.traceability
     });
 
     window.dispatchEvent(new CustomEvent("cheer:sale_validated", {
@@ -432,21 +429,73 @@
   }
 
   function validateTicketNow() {
-    if (state.busy || state.cart.length === 0) return;
+    if (state.busy) return;
+    if (!Array.isArray(state.cart) || state.cart.length === 0) {
+      if (state.lastTicket) {
+        state.checkoutOpen = true;
+        renderCaissePointZero();
+      }
+      return;
+    }
+
     state.busy = true;
     try {
       var totals = computeTotals();
       var ticketId = "TX-" + Date.now();
       var ts = new Date().toISOString();
+
+      var itemsSnapshot = state.cart.map(function (it) {
+        return {
+          sku: it.sku,
+          cat: it.cat,
+          name: it.name,
+          qty: Number(it.qty || 1),
+          ttc: round2(it.ttc),
+          line_ttc: round2(Number(it.ttc || 0) * Number(it.qty || 1)),
+          cogs: round2(it.cogs),
+          bom: Array.isArray(it.bom) ? it.bom.slice() : []
+        };
+      });
+
+      var traceabilityList = itemsSnapshot.map(function (it) {
+        var lotCodes = (it.bom || []).map(function (m) {
+          return m.sku + ":" + round2(Number(m.qty || 0) * it.qty);
+        });
+        return {
+          sku: it.sku,
+          name: it.name,
+          cat: it.cat,
+          qty: it.qty,
+          unit_ttc: it.ttc,
+          line_ttc: it.line_ttc,
+          lots: lotCodes
+        };
+      });
+
+      var integrityHash = fnv1aHash(
+        ticketId + "|" + ts + "|" + totals.totalTtc + "|" + JSON.stringify(traceabilityList)
+      );
+
       var qrPayload = JSON.stringify({
-        ticketId: ticketId,
-        tenantId: TENANT_ID,
+        ticket: ticketId,
+        tenant: TENANT_ID,
         admin: ADMIN_EMAIL,
         ts: ts,
-        saleMode: state.saleMode,
+        mode: state.saleMode,
+        itemsCount: totals.itemCount,
         totalTtc: totals.totalTtc,
         netHt: totals.netHt,
-        vatAmount: totals.vatAmount
+        vat: totals.vatAmount,
+        hash: integrityHash,
+        products: traceabilityList.map(function (p) {
+          return {
+            sku: p.sku,
+            name: p.name,
+            qty: p.qty,
+            ttc: p.line_ttc,
+            lots: p.lots
+          };
+        })
       });
 
       var saleRecord = {
@@ -455,6 +504,7 @@
         admin: ADMIN_EMAIL,
         timestamp: ts,
         saleMode: state.saleMode,
+        itemCount: totals.itemCount,
         discountPct: state.discountPct,
         voucher: state.voucher ? state.voucher.code : null,
         subtotal_ht: totals.netHt,
@@ -462,15 +512,16 @@
         total_ttc: totals.totalTtc,
         cogs_total: totals.cogsTotal,
         gross_margin: totals.grossMargin,
+        traceability: traceabilityList,
         qr_payload: qrPayload,
-        integrity_hash: fnv1aHash(ticketId + "|" + ts + "|" + totals.totalTtc),
-        items: state.cart.map(function (it) {
-          return Object.assign({}, it);
-        })
+        integrity_hash: integrityHash,
+        items: itemsSnapshot
       };
 
       state.lastTicket = saleRecord;
+      state.checkoutOpen = true;
       propagateSaleDownstream(saleRecord, totals);
+
       state.cart = [];
       state.discountPct = 0;
       state.voucher = null;
@@ -514,6 +565,68 @@
     return cats;
   }
 
+  function renderCheckoutModalHtml(totals) {
+    if (!state.checkoutOpen) return "";
+
+    var hasActiveCart = state.cart.length > 0;
+    var activeLines = hasActiveCart
+      ? state.cart.map(function (it) {
+          var lTtc = round2(Number(it.ttc || 0) * Number(it.qty || 1));
+          return '<div class="flex justify-between text-slate-200 py-1 border-b border-slate-800/80">' +
+            '<span>' + Number(it.qty) + 'x ' + escapeHtml(it.name) + ' <span class="text-slate-400">(' + escapeHtml(it.sku) + ')</span></span>' +
+            '<span class="font-bold text-amber-300">' + lTtc.toFixed(2) + ' €</span>' +
+          '</div>';
+        }).join("")
+      : "";
+
+    var ticketBlock = "";
+    if (state.lastTicket) {
+      var prodTraceHtml = (state.lastTicket.traceability || []).map(function (p) {
+        var lotsText = Array.isArray(p.lots) && p.lots.length ? " • Lots: " + p.lots.join(", ") : "";
+        return '<div class="text-[11px] text-slate-300 py-0.5">' +
+          '<span class="text-emerald-400 font-bold">' + Number(p.qty) + 'x ' + escapeHtml(p.name) + '</span>' +
+          ' <span class="text-slate-400">[' + escapeHtml(p.sku) + ']</span>' +
+          ' — <span class="text-amber-300">' + Number(p.line_ttc).toFixed(2) + ' €</span>' +
+          '<span class="text-slate-500">' + escapeHtml(lotsText) + '</span>' +
+        '</div>';
+      }).join("");
+
+      ticketBlock = '<div class="mt-3 p-3 rounded-xl bg-slate-950 border border-emerald-600/60 flex flex-col sm:flex-row items-center gap-3">' +
+        '<canvas id="pz-qr-canvas" class="rounded bg-white p-1.5 shrink-0"></canvas>' +
+        '<div class="space-y-1 text-[11px] text-slate-300 min-w-0 flex-1">' +
+          '<div class="text-emerald-400 font-bold">TICKET CLIENT VALIDÉ • ' + escapeHtml(state.lastTicket.id) + '</div>' +
+          '<div>Total payé : <strong class="text-amber-300 text-xs">' + Number(state.lastTicket.total_ttc).toFixed(2) + ' € TTC</strong> • Net HT : ' + Number(state.lastTicket.subtotal_ht).toFixed(2) + ' € • TVA : ' + Number(state.lastTicket.vat_amount).toFixed(2) + ' €</div>' +
+          '<div class="pt-1 border-t border-slate-800/80 space-y-0.5">' + prodTraceHtml + '</div>' +
+          '<div class="text-[10px] text-slate-400 truncate pt-1">Traçabilité / Hash : ' + escapeHtml(state.lastTicket.integrity_hash) + '</div>' +
+        '</div>' +
+      '</div>';
+    }
+
+    var displayAmount = hasActiveCart
+      ? totals.totalTtc
+      : (state.lastTicket ? Number(state.lastTicket.total_ttc || 0) : 0);
+
+    var amountLabel = hasActiveCart
+      ? "Total à payer : " + displayAmount.toFixed(2) + " € TTC"
+      : "Montant validé : " + displayAmount.toFixed(2) + " € TTC";
+
+    return '<div id="pz-checkout-modal" class="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3">' +
+      '<div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full p-4 space-y-3 shadow-2xl">' +
+        '<div class="flex items-center justify-between border-b border-slate-800 pb-2.5">' +
+          '<div class="font-bold text-sky-300">Paiement &amp; Ticket QR • ' + escapeHtml(TENANT_ID) + '</div>' +
+          '<button type="button" id="pz-modal-close" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold">Fermer</button>' +
+        '</div>' +
+        (hasActiveCart ? '<div class="space-y-1 max-h-40 overflow-y-auto">' + activeLines + '</div>' : '') +
+        '<div class="flex items-center justify-between pt-2 border-t border-slate-800 text-xs font-bold">' +
+          '<span class="text-amber-300">' + amountLabel + '</span>' +
+          '<span class="text-slate-400">' + (state.saleMode === "emporter" ? "À Emporter" : "Sur Place") + '</span>' +
+        '</div>' +
+        '<button type="button" id="pz-confirm-pay-btn" ' + (!hasActiveCart ? "disabled" : "") + ' class="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold uppercase">Confirmer Paiement &amp; Ticket QR</button>' +
+        ticketBlock +
+      '</div>' +
+    '</div>';
+  }
+
   function renderCaissePointZero() {
     var route = resolveHashRoute();
     var active = isCaisseRoute(route);
@@ -551,8 +664,8 @@
           var lineTtc = round2(Number(line.qty || 0) * Number(line.ttc || 0));
           return '<div class="flex items-center justify-between gap-2 py-2 border-b border-slate-800">' +
             '<div class="min-w-0">' +
-              '<div class="text-slate-100 font-semibold truncate">' + escapeHtml(line.name) + '</div>' +
-              '<div class="text-[11px] text-slate-400">' + Number(line.qty) + ' × ' + Number(line.ttc).toFixed(2) + ' € TTC</div>' +
+              '<div class="text-slate-100 font-semibold truncate">' + Number(line.qty) + 'x ' + escapeHtml(line.name) + ' (' + Number(line.ttc).toFixed(2) + ' €)</div>' +
+              '<div class="text-[11px] text-slate-400">' + escapeHtml(line.sku) + '</div>' +
             '</div>' +
             '<div class="flex items-center gap-1.5 shrink-0">' +
               '<button type="button" data-pz-dec="' + idx + '" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white font-bold">-</button>' +
@@ -562,18 +675,6 @@
             '</div>' +
           '</div>';
         }).join("");
-
-    var ticketHtml = "";
-    if (state.lastTicket) {
-      ticketHtml = '<div class="mt-3 p-3 rounded-xl bg-slate-950 border border-emerald-700/60 flex flex-col sm:flex-row items-center gap-3">' +
-        '<canvas id="pz-qr-canvas" class="rounded bg-white p-1 shrink-0"></canvas>' +
-        '<div class="space-y-1 text-[11px] text-slate-300 min-w-0">' +
-          '<div class="text-emerald-400 font-bold">Ticket validé : ' + escapeHtml(state.lastTicket.id) + '</div>' +
-          '<div>Total TTC : <strong class="text-amber-300">' + Number(state.lastTicket.total_ttc).toFixed(2) + ' €</strong> • HT : ' + Number(state.lastTicket.subtotal_ht).toFixed(2) + ' € • TVA : ' + Number(state.lastTicket.vat_amount).toFixed(2) + ' €</div>' +
-          '<div class="text-[10px] text-slate-400 truncate">Hash : ' + escapeHtml(state.lastTicket.integrity_hash) + '</div>' +
-        '</div>' +
-      '</div>';
-    }
 
     root.innerHTML = [
       '<div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">',
@@ -612,11 +713,15 @@
           '</div>',
           '<div class="lg:col-span-5 bg-slate-950 border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3">',
             '<div class="space-y-2.5">',
-              '<div class="flex items-center justify-between border-b border-slate-800 pb-2">',
-                '<span class="font-bold text-sky-300">Panier (' + totals.itemCount + ')</span>',
-                '<button type="button" id="pz-clear-btn" class="text-rose-400 hover:text-rose-300 text-[11px]">Vider</button>',
+              '<div class="flex items-center justify-between border-b border-slate-800 pb-2 gap-2">',
+                '<span class="font-bold text-sky-300">Commande : ' + totals.itemCount + ' art. • ' + totals.totalTtc.toFixed(2) + ' € TTC</span>',
+                '<button type="button" id="pz-open-checkout-btn" ' + (state.cart.length === 0 ? "disabled" : "") + ' class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold">Valider &amp; Payer</button>',
               '</div>',
-              '<div class="max-h-52 overflow-y-auto pr-1">' + linesHtml + '</div>',
+              '<div class="flex items-center justify-between text-[11px] text-slate-400">',
+                '<span>Historique : ' + state.ledger.sales.length + ' ticket(s)</span>',
+                '<button type="button" id="pz-clear-btn" class="text-rose-400 hover:text-rose-300">Vider</button>',
+              '</div>',
+              '<div class="max-h-56 overflow-y-auto pr-1">' + linesHtml + '</div>',
               '<div class="grid grid-cols-3 gap-1.5 pt-2 border-t border-slate-800">',
                 '<button type="button" data-pz-disc="0" class="py-1 rounded font-bold ' + (state.discountPct === 0 ? "bg-sky-600 text-white" : "bg-slate-900 text-slate-300") + '">0%</button>',
                 '<button type="button" data-pz-disc="5" class="py-1 rounded font-bold ' + (state.discountPct === 5 ? "bg-sky-600 text-white" : "bg-slate-900 text-slate-300") + '">-5%</button>',
@@ -633,16 +738,16 @@
                 '<div class="flex justify-between text-sm font-bold text-white pt-1 border-t border-slate-800"><span>Total TTC :</span><span class="text-amber-300">' + totals.totalTtc.toFixed(2) + ' €</span></div>',
               '</div>',
             '</div>',
-            '<button type="button" id="pz-validate-btn" ' + (state.cart.length === 0 ? "disabled" : "") + ' class="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold uppercase">Encaisser & Émettre Ticket + QR</button>',
-            ticketHtml,
+            '<button type="button" id="pz-validate-btn" ' + (state.cart.length === 0 ? "disabled" : "") + ' class="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold uppercase">Encaisser &amp; Émettre Ticket + QR</button>',
           '</div>',
         '</div>',
-      '</div>'
+      '</div>',
+      renderCheckoutModalHtml(totals)
     ].join("");
 
     bindRootControls(root);
 
-    if (state.lastTicket) {
+    if (state.checkoutOpen && state.lastTicket) {
       var canvas = document.getElementById("pz-qr-canvas");
       drawQrOnCanvas(canvas, state.lastTicket.qr_payload);
     }
@@ -713,6 +818,29 @@
       clrBtn.addEventListener("click", clearCartState);
     }
 
+    var openChkBtn = root.querySelector("#pz-open-checkout-btn");
+    if (openChkBtn) {
+      openChkBtn.addEventListener("click", function () {
+        if (state.cart.length > 0) {
+          state.checkoutOpen = true;
+          renderCaissePointZero();
+        }
+      });
+    }
+
+    var closeModalBtn = root.querySelector("#pz-modal-close");
+    if (closeModalBtn) {
+      closeModalBtn.addEventListener("click", function () {
+        state.checkoutOpen = false;
+        renderCaissePointZero();
+      });
+    }
+
+    var confirmPayBtn = root.querySelector("#pz-confirm-pay-btn");
+    if (confirmPayBtn) {
+      confirmPayBtn.addEventListener("click", validateTicketNow);
+    }
+
     var valBtn = root.querySelector("#pz-validate-btn");
     if (valBtn) {
       valBtn.addEventListener("click", validateTicketNow);
@@ -727,6 +855,14 @@
     var href = String(el.getAttribute("href") || "");
     var dataRoute = String(el.getAttribute("data-nav-route") || el.getAttribute("data-route") || "");
     var txt = String(el.textContent || "").trim().toLowerCase();
+
+    if (txt.indexOf("valider & payer") !== -1 || txt.indexOf("confirmer paiement") !== -1) {
+      if (state.cart.length > 0) {
+        ev.preventDefault();
+        validateTicketNow();
+      }
+      return;
+    }
 
     var isCaisseTab =
       href.toLowerCase().indexOf("/pos/caisse") !== -1 ||
@@ -780,6 +916,7 @@
     clearCart: clearCartState,
     validateTicket: validateTicketNow,
     getTotals: computeTotals,
+    getLedger: function () { return state.ledger; },
     mount: function (_root, ctx) {
       if (ctx && ctx.bus && typeof ctx.bus.emit === "function") {
         ctx.bus.emit("pos:point_zero_mounted", { tenantId: TENANT_ID, totals: computeTotals() });
