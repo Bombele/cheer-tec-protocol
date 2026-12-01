@@ -34,7 +34,7 @@
                     <p id="sync-mode-badge" class="text-xs text-slate-400">Mode local + synchronisation Worker</p>
                 </div>
 
-                <form onsubmit="handleLoginSubmit(event)" class="space-y-4 text-sm">
+                <form onsubmit="return window.handleLoginSubmit ? window.handleLoginSubmit(event).ok : false" class="space-y-4 text-sm">
                     <div>
                         <label for="login-email-input" class="block text-xs font-medium text-slate-300 mb-1">Adresse e-mail</label>
                         <input type="email" id="login-email-input" required autocomplete="username" placeholder="nom@domaine.com" class="w-full bg-slate-950 border border-slate-700 focus:border-sky-500 outline-none px-3.5 py-2.5 rounded-xl text-white"/>
