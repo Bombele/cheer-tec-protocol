@@ -1,84 +1,102 @@
-/* Module alimente : 2-pos-edge/index.html (navigation et affichage actif de chaque module POS) */
+/* Module alimente : 2-pos-edge/index.html, 2-pos-edge/modules/auth-session.js, 2-pos-edge/modules/caisse.js, 2-pos-edge/modules/routes-visibility.js et 2-pos-edge/modules/nav-sync.js */
 (function () {
   "use strict";
 
+  var MAX_RENDER_CALLS = 60;
+  var renderCounter = 0;
+
   var MODULES = {
     "caisse": { hash: "#/POS/caisse", title: "Caisse POS • CHEER-FLAGSHIP-01", isCaisse: true },
-    "p&l / z": { hash: "#/POS/pnl", title: "P&L / Clôture Z • CHEER-FLAGSHIP-01", isCaisse: false },
-    "coûts": { hash: "#/POS/couts", title: "Structure des Coûts • CHEER-FLAGSHIP-01", isCaisse: false },
-    "couts": { hash: "#/POS/couts", title: "Structure des Coûts • CHEER-FLAGSHIP-01", isCaisse: false },
-    "factures": { hash: "#/POS/factures", title: "Factures & Achats • CHEER-FLAGSHIP-01", isCaisse: false },
-    "paie & charges": { hash: "#/POS/paie", title: "Paie & Charges (28%) • CHEER-FLAGSHIP-01", isCaisse: false },
-    "stocks / iot": { hash: "#/POS/stocks", title: "Stocks / IoT & Ingrédients • CHEER-FLAGSHIP-01", isCaisse: false },
-    "fournisseurs": { hash: "#/POS/fournisseurs", title: "Fournisseurs & Approvisionnement • CHEER-FLAGSHIP-01", isCaisse: false },
-    "tickets & qr": { hash: "#/POS/tickets", title: "Tickets Clients & Codes QR • CHEER-FLAGSHIP-01", isCaisse: false },
-    "fiscalité & api": { hash: "#/POS/fiscalite", title: "Fiscalité BE (21%/6%) & API • CHEER-FLAGSHIP-01", isCaisse: false },
-    "holding & kyc": { hash: "#/POS/holding", title: "Holding CBL TEC & KYC (cbltec@proton.me)", isCaisse: false }
+    "stocks": { hash: "#/POS/stocks", title: "Stocks & Ingrédients • CHEER-FLAGSHIP-01" },
+    "pnl": { hash: "#/POS/pnl", title: "P&L & Tickets • CHEER-FLAGSHIP-01" },
+    "factures": { hash: "#/POS/factures", title: "Factures & Pré-compta • CHEER-FLAGSHIP-01" },
+    "rh": { hash: "#/POS/rh", title: "RH, Paie & Badges • CHEER-FLAGSHIP-01" },
+    "holding": { hash: "#/POS/holding-kyc", title: "Holding & KYC • CBL TEC" },
+    "hub": { hash: "#/POS", title: "Menu POS • CHEER-FLAGSHIP-01" }
   };
+
+  function isSessionAuthenticated() {
+    try {
+      if (window.__LEXWALLET_ACTIVE_SESSION__ && window.__LEXWALLET_ACTIVE_SESSION__.authenticated === true) {
+        return true;
+      }
+      var raw = window.localStorage ? window.localStorage.getItem("lexwallet_session_v3") : null;
+      if (!raw) return false;
+      var parsed = JSON.parse(raw);
+      return Boolean(parsed && parsed.authenticated === true);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function hidePosScenesWhenLocked() {
+    var ids = ["view-caisse", "view-pos-hub", "view-holding", "view-invoices", "view-hr", "view-pnl", "view-costs", "view-history", "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner"];
+    for (var i = 0; i < ids.length; i += 1) {
+      var el = document.getElementById(ids[i]);
+      if (el) {
+        el.classList.add("hidden");
+        el.style.display = "none";
+      }
+    }
+  }
 
   function getActiveKeyFromHash() {
     var h = String(window.location.hash || "#/POS/caisse").toLowerCase();
-    if (h.indexOf("/pos/pnl") !== -1 || h.indexOf("/pos/z") !== -1) return "p&l / z";
-    if (h.indexOf("/pos/couts") !== -1 || h.indexOf("/pos/coûts") !== -1) return "coûts";
-    if (h.indexOf("/pos/factures") !== -1) return "factures";
-    if (h.indexOf("/pos/paie") !== -1 || h.indexOf("/pos/charges") !== -1) return "paie & charges";
-    if (h.indexOf("/pos/stocks") !== -1 || h.indexOf("/pos/stock") !== -1 || h.indexOf("/pos/iot") !== -1) return "stocks / iot";
-    if (h.indexOf("/pos/fournisseurs") !== -1) return "fournisseurs";
-    if (h.indexOf("/pos/tickets") !== -1 || h.indexOf("/pos/qr") !== -1) return "tickets & qr";
-    if (h.indexOf("/pos/fiscalite") !== -1 || h.indexOf("/pos/fiscalité") !== -1 || h.indexOf("/pos/api") !== -1) return "fiscalité & api";
-    if (h.indexOf("/pos/holding") !== -1 || h.indexOf("/pos/kyc") !== -1) return "holding & kyc";
+    if (h.indexOf("stocks") !== -1 || h.indexOf("ingredient") !== -1) return "stocks";
+    if (h.indexOf("pnl") !== -1 || h.indexOf("ticket") !== -1) return "pnl";
+    if (h.indexOf("facture") !== -1 || h.indexOf("invoice") !== -1 || h.indexOf("compta") !== -1) return "factures";
+    if (h.indexOf("/rh") !== -1 || h.indexOf("badge") !== -1 || h.indexOf("paie") !== -1) return "rh";
+    if (h.indexOf("holding") !== -1 || h.indexOf("kyc") !== -1) return "holding";
+    if (h === "#/pos" || h === "#/pos/") return "hub";
     return "caisse";
   }
 
   function ensureStage() {
     var stage = document.getElementById("cc-v164-module-stage");
-    if (stage) return stage;
-    stage = document.createElement("div");
-    stage.id = "cc-v164-module-stage";
-    stage.style.cssText = "display:none;margin:14px 0;padding:14px;border-radius:12px;background:#0f172a;border:1px solid rgba(56,189,248,0.4);color:#f8fafc;font-size:13px;";
-    var anchor = document.getElementById("cheer-menu-v11-host");
-    if (anchor && anchor.parentElement) {
-      anchor.parentElement.insertBefore(stage, anchor);
-    } else {
-      document.body.appendChild(stage);
+    if (!stage) {
+      stage = document.createElement("section");
+      stage.id = "cc-v164-module-stage";
+      stage.setAttribute("data-cheer-v164-stage", "1");
+      stage.style.cssText = "margin:12px auto;max-width:1280px;padding:0 12px;";
+      var anchor = document.querySelector("main") || document.body;
+      anchor.appendChild(stage);
     }
     return stage;
   }
 
   function renderActiveModule(forceKey) {
-    var key = forceKey || getActiveKeyFromHash();
-    var meta = MODULES[key] || MODULES["caisse"];
-    var stage = ensureStage();
-
-    var host = document.getElementById("cheer-menu-v11-host");
-    if (host) host.style.display = meta.isCaisse ? "" : "none";
-
-    var dupA = document.getElementById("cc-v162-live-box");
-    var dupB = document.getElementById("cc-v163-live-box");
-    if (dupA) dupA.remove();
-    if (dupB) dupB.remove();
-
-    document.querySelectorAll("button, a, div, span").forEach(function (el) {
-      if (el.children.length === 0 && el.textContent && el.textContent.indexOf("Route active :") === 0) {
-        el.textContent = "Route active : https://lexwallet.app" + meta.hash;
-      }
-    });
-
-    if (meta.isCaisse) {
-      stage.style.display = "none";
+    renderCounter += 1;
+    if (renderCounter > MAX_RENDER_CALLS) {
       return;
     }
 
-    stage.style.display = "block";
-    stage.innerHTML =
-      '<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(148,163,184,0.2);padding-bottom:8px;margin-bottom:10px;">' +
-        '<strong>' + meta.title + '</strong>' +
-        '<button type="button" id="cc-v164-back-caisse" style="padding:5px 10px;border-radius:7px;border:none;background:#16a34a;color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Retour Caisse</button>' +
-      '</div>' +
-      '<div id="cc-v164-module-body"></div>';
+    if (!isSessionAuthenticated()) {
+      hidePosScenesWhenLocked();
+      return;
+    }
+
+    var key = forceKey || getActiveKeyFromHash();
+    var meta = MODULES[key] || MODULES["caisse"];
+    var stage = ensureStage();
+    stage.classList.remove("hidden");
+    stage.style.display = "";
+
+    var existingBanner = document.getElementById("cc-v164-route-banner");
+    if (!existingBanner) {
+      existingBanner = document.createElement("div");
+      existingBanner.id = "cc-v164-route-banner";
+      existingBanner.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;margin-bottom:10px;border-radius:10px;background:#0f172a;border:1px solid #1e293b;color:#e2e8f0;font-family:monospace;font-size:12px;";
+      stage.appendChild(existingBanner);
+    }
+    existingBanner.classList.remove("hidden");
+    existingBanner.style.display = "flex";
+    existingBanner.innerHTML =
+      '<span>Route active : <strong>' + meta.hash + '</strong> • ' + meta.title + '</span>' +
+      '<button type="button" id="cc-v164-back-caisse" style="padding:5px 10px;border-radius:7px;border:none;background:#16a34a;color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Retour Caisse</button>';
 
     var backBtn = document.getElementById("cc-v164-back-caisse");
-    if (backBtn) {
+    if (backBtn && !backBtn.dataset.bound) {
+      backBtn.dataset.bound = "1";
       backBtn.addEventListener("click", function () {
         window.location.hash = "#/POS/caisse";
         renderActiveModule("caisse");
@@ -86,28 +104,30 @@
     }
 
     if (typeof window.cheerRenderModuleContent === "function") {
-      window.cheerRenderModuleContent(key, document.getElementById("cc-v164-module-body"));
+      try { window.cheerRenderModuleContent(key, stage); } catch (_) {}
     }
   }
 
   document.addEventListener("click", function (ev) {
-    var btn = ev.target && ev.target.closest ? ev.target.closest("button, a") : null;
-    if (!btn) return;
-    var label = (btn.textContent || "").trim().toLowerCase();
-    if (MODULES[label]) {
-      ev.preventDefault();
-      window.location.hash = MODULES[label].hash;
-      renderActiveModule(label);
-    }
-  }, false);
+    var target = ev.target && ev.target.closest ? ev.target.closest("a, button, [data-route], [onclick]") : null;
+    if (!target) return;
+    var txt = (target.getAttribute("data-route") || target.getAttribute("onclick") || target.getAttribute("href") || target.textContent || "").toLowerCase();
+    if (txt.indexOf("stock") !== -1) setTimeout(function () { renderActiveModule("stocks"); }, 30);
+    else if (txt.indexOf("pnl") !== -1 || txt.indexOf("ticket") !== -1) setTimeout(function () { renderActiveModule("pnl"); }, 30);
+    else if (txt.indexOf("facture") !== -1 || txt.indexOf("compta") !== -1) setTimeout(function () { renderActiveModule("factures"); }, 30);
+    else if (txt.indexOf("rh") !== -1 || txt.indexOf("badge") !== -1 || txt.indexOf("paie") !== -1) setTimeout(function () { renderActiveModule("rh"); }, 30);
+    else if (txt.indexOf("holding") !== -1 || txt.indexOf("kyc") !== -1) setTimeout(function () { renderActiveModule("holding"); }, 30);
+    else if (txt.indexOf("caisse") !== -1) setTimeout(function () { renderActiveModule("caisse"); }, 30);
+  }, true);
 
   window.addEventListener("hashchange", function () {
-    renderActiveModule();
+    setTimeout(function () { renderActiveModule(); }, 25);
   });
 
   document.addEventListener("DOMContentLoaded", function () {
     renderActiveModule();
   });
+
   setTimeout(function () {
     renderActiveModule();
   }, 150);
