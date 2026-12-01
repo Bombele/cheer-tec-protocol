@@ -495,17 +495,6 @@
             'BONUS10': { type: 'fixed_ht', value: 10.00, label: 'Bon -10.00 HT' }
         };
 
-        function hashSecret(plain) {
-            let h1 = 0x811c9dc5;
-            let h2 = 0x01000193;
-            for (let i = 0; i < plain.length; i++) {
-                const c = plain.charCodeAt(i);
-                h1 ^= c;
-                h1 = Math.imul(h1, 0x01000193) >>> 0;
-                h2 = (Math.imul(h2, 31) + c + i) >>> 0;
-            }
-            return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
-        }
 
         function getWorkerApiBase() {
             try {
@@ -607,21 +596,6 @@
             } catch (_) { return defaults; }
         }
 
-        function loadCredentials() {
-            const defaults = [
-                { email: HOLDING_ADMIN_EMAIL, passHash: hashSecret('Holding@2026!'), role: 'holding', tenantId: 'CHEER-FLAGSHIP-01', label: 'Administrateur Holding' },
-                { email: 'bruxelles@cheer.local', passHash: hashSecret('Bruxelles@2026!'), role: 'tenant', tenantId: 'CHEER-FLAGSHIP-01', label: 'Cheer Flagship Bruxelles' },
-                { email: 'lyon@cheer.local', passHash: hashSecret('Lyon@2026!'), role: 'tenant', tenantId: 'CHEER-FR-LYON-02', label: 'Franchise Cheer Lyon' },
-                { email: 'barcelona@cheer.local', passHash: hashSecret('Barcelona@2026!'), role: 'tenant', tenantId: 'CHEER-ES-BCN-03', label: 'Franchise Cheer Barcelona' },
-                { email: 'caracas@cheer.local', passHash: hashSecret('Caracas@2026!'), role: 'tenant', tenantId: 'CHEER-VE-CCS-04', label: 'Restaurant Cheer VE' }
-            ];
-            try {
-                const raw = localStorage.getItem(CREDENTIALS_STORE_KEY);
-                if (!raw) return defaults;
-                const parsed = JSON.parse(raw);
-                return Array.isArray(parsed) && parsed.length > 0 ? parsed : defaults;
-            } catch (_) { return defaults; }
-        }
 
         function loadSession() {
             const def = { authenticated: false, role: 'none', email: '', activeTenantId: 'CHEER-FLAGSHIP-01' };
@@ -826,98 +800,6 @@
             document.getElementById('register-panel').classList.toggle('hidden');
         }
 
-        async function handleLoginSubmit(event) {
-            if (event && typeof event.preventDefault === 'function') {
-                event.preventDefault();
-            }
-            const emailEl = document.getElementById('login-email-input');
-            const passEl = document.getElementById('login-password-input');
-            const errEl = document.getElementById('login-error-msg');
-            const submitBtn = document.getElementById('login-submit-btn');
-
-            const email = (emailEl && emailEl.value ? emailEl.value : '').trim().toLowerCase();
-            const password = passEl && passEl.value ? passEl.value : '';
-
-            if (errEl) {
-                errEl.classList.add('hidden');
-                errEl.textContent = '';
-            }
-            if (submitBtn) {
-                submitBtn.disabled = true;
-            }
-
-            const showError = (msg) => {
-                if (errEl) {
-                    errEl.textContent = msg;
-                    errEl.classList.remove('hidden');
-                }
-            };
-
-            try {
-                if (!email || !password) {
-                    showError('Veuillez saisir votre adresse e-mail et votre mot de passe.');
-                    return;
-                }
-
-                let authUser = null;
-                const base = typeof getWorkerApiBase === 'function' ? getWorkerApiBase() : '';
-                if (base && typeof fetch === 'function') {
-                    try {
-                        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-                        const timer = ctrl ? setTimeout(() => ctrl.abort(), 4000) : null;
-                        try {
-                            const res = await fetch(`${base}/api/auth/login`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ email, password }),
-                                ...(ctrl ? { signal: ctrl.signal } : {})
-                            });
-                            if (res.ok) {
-                                const data = await res.json();
-                                if (data && data.ok && data.user) {
-                                    authUser = data.user;
-                                }
-                            }
-                        } finally {
-                            if (timer !== null) clearTimeout(timer);
-                        }
-                    } catch (_) {
-                        authUser = null;
-                    }
-                }
-
-                if (!authUser) {
-                    const localUser = typeof verifyLocalCredentials === 'function'
-                        ? await verifyLocalCredentials(email, password)
-                        : null;
-                    if (localUser) {
-                        authUser = localUser;
-                    }
-                }
-
-                if (!authUser) {
-                    showError('Identifiants invalides ou aucun compte local trouve pour cet e-mail.');
-                    return;
-                }
-
-                if (typeof setActiveSession === 'function') {
-                    setActiveSession(authUser);
-                }
-                if (typeof renderSessionHeader === 'function') {
-                    renderSessionHeader();
-                }
-                if (typeof resolveInitialRoute === 'function' && typeof renderRoute === 'function') {
-                    const targetRoute = resolveInitialRoute();
-                    renderRoute(targetRoute);
-                }
-            } catch (err) {
-                showError('Erreur lors de la connexion : ' + (err && err.message ? err.message : 'echec interne'));
-            } finally {
-                if (submitBtn) {
-                    submitBtn.disabled = false;
-                }
-            }
-        }
 
         async function registerNewTenantAccount() {
             const name = (document.getElementById('reg-name').value || '').trim();
