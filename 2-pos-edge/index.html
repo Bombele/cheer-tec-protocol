@@ -5,6 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Cheer Tec écosystèmes</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <style id="LEXWALLET_OS_BASE_STYLE">
+      .hidden { display: none !important; }
+      html, body { background-color: #020617; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 0; }
+      section, .bg-slate-900, .bg-slate-950 { background-color: #0f172a; border-color: #1e293b; }
+      input, select, textarea { background-color: #020617; color: #f8fafc; border: 1px solid #334155; border-radius: 0.5rem; padding: 0.45rem 0.65rem; }
+      button { cursor: pointer; border-radius: 0.5rem; padding: 0.4rem 0.75rem; }
+      #ticket-modal:not(.hidden), #edit-ticket-modal:not(.hidden), #admin-modal:not(.hidden) { position: fixed; inset: 0; z-index: 50; background: rgba(2, 6, 23, 0.88); overflow-y: auto; }
+    </style>
 </head>
 <body class="bg-slate-950 text-white font-sans antialiased min-h-screen p-4 md:p-8 pb-24">
     <div class="max-w-6xl mx-auto space-y-6">
