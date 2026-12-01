@@ -981,69 +981,7 @@
             return raw.startsWith('/') ? raw : '/' + raw;
         }
 
-        function navigateRoute(path) {
-            let clean = path || '/';
-            if (!sessionState.authenticated && clean !== '/') {
-                clean = '/';
-            } else if (sessionState.authenticated && clean === '/') {
-                clean = sessionState.role === 'holding' ? '/POS/holding-kyc' : '/POS';
-            }
-            window.location.hash = '#' + clean;
-            renderRoute(clean);
-        }
 
-        function renderRoute(path) {
-            let clean = path || '/';
-            if (!sessionState.authenticated && clean !== '/') {
-                clean = '/';
-            } else if (sessionState.authenticated && clean === '/') {
-                clean = sessionState.role === 'holding' ? '/POS/holding-kyc' : '/POS';
-            }
-            document.getElementById('route-url-display').innerText = `Cheer Tec écosystèmes • https://lexwallet.app#${clean}`;
-
-            const views = {
-                home: document.getElementById('view-home'),
-                posHub: document.getElementById('view-pos-hub'),
-                holding: document.getElementById('view-holding'),
-                caisse: document.getElementById('view-caisse'),
-                pnl: document.getElementById('view-pnl'),
-                costs: document.getElementById('view-costs'),
-                invoices: document.getElementById('view-invoices'),
-                hr: document.getElementById('view-hr'),
-                history: document.getElementById('view-history'),
-                supply: document.getElementById('view-supply'),
-                suppliers: document.getElementById('view-suppliers'),
-                fiscal: document.getElementById('view-fiscal')
-            };
-            Object.values(views).forEach(el => el.classList.add('hidden'));
-            document.getElementById('pos-subnav').classList.add('hidden');
-            document.getElementById('mobile-cart-sticky').classList.add('hidden');
-
-            const lower = clean.toLowerCase();
-            if (clean === '/' && !sessionState.authenticated) {
-                views.home.classList.remove('hidden');
-            } else if (lower.startsWith('/pos/holding')) {
-                if (sessionState.role !== 'holding') return navigateRoute('/POS');
-                document.getElementById('pos-subnav').classList.remove('hidden');
-                views.holding.classList.remove('hidden');
-            } else if (lower === '/pos') {
-                views.posHub.classList.remove('hidden');
-                updateHeader();
-            } else {
-                document.getElementById('pos-subnav').classList.remove('hidden');
-                if (lower.startsWith('/pos/caisse')) { views.caisse.classList.remove('hidden'); document.getElementById('mobile-cart-sticky').classList.remove('hidden'); }
-                else if (lower.startsWith('/pos/rapport') || lower.startsWith('/pos/pnl')) views.pnl.classList.remove('hidden');
-                else if (lower.startsWith('/pos/couts') || lower.startsWith('/pos/tresorerie')) views.costs.classList.remove('hidden');
-                else if (lower.startsWith('/pos/factures') || lower.startsWith('/pos/precompta')) views.invoices.classList.remove('hidden');
-                else if (lower.startsWith('/pos/rh')) views.hr.classList.remove('hidden');
-                else if (lower.startsWith('/pos/historique')) views.history.classList.remove('hidden');
-                else if (lower.startsWith('/pos/stocks') || lower.startsWith('/pos/iot') || lower.startsWith('/pos/scanner')) views.supply.classList.remove('hidden');
-                else if (lower.startsWith('/pos/fournisseurs') || lower.startsWith('/pos/recettes')) views.suppliers.classList.remove('hidden');
-                else if (lower.startsWith('/pos/parametres') || lower.startsWith('/pos/fiscal')) views.fiscal.classList.remove('hidden');
-                else views.posHub.classList.remove('hidden');
-            }
-            syncActiveView(clean);
-        }
 
         function syncActiveView(routePath = parseHashRoute()) {
             if (!sessionState.authenticated) return;
