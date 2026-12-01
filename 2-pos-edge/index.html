@@ -918,6 +918,7 @@
             navigateRoute('/');
         }
 
+        window.onLexWalletSessionChange = function(rec) { try { if (rec && rec.authenticated === true && typeof sessionState !== "undefined") { sessionState.authenticated = true; sessionState.email = rec.email || "cbltec@proton.me"; sessionState.role = (rec.role === "ADMIN_HOLDING" || rec.role === "holding") ? "holding" : (rec.role || "franchise"); } else if (typeof sessionState !== "undefined") { sessionState.authenticated = false; } const targetRoute = (rec && rec.authenticated === true) ? "/POS/caisse" : "/"; if (window.location.hash !== "#" + targetRoute) { window.location.hash = "#" + targetRoute; } if (typeof syncActiveView === "function") { syncActiveView(targetRoute); } if (window.LexWalletModules && window.LexWalletModules.navSync && typeof window.LexWalletModules.navSync.sync === "function") { window.LexWalletModules.navSync.sync(); } } catch (_) {} };
         function updateHeader() {
             const navHome = document.getElementById('nav-btn-home');
             const navPos = document.getElementById('nav-btn-pos');
@@ -984,6 +985,11 @@
 
 
         function syncActiveView(routePath = parseHashRoute()) {
+            try { const extSess = window.__LEXWALLET_ACTIVE_SESSION__ || JSON.parse(localStorage.getItem("lexwallet_session_v3") || "null"); if (extSess && extSess.authenticated === true && typeof sessionState !== "undefined") { sessionState.authenticated = true; sessionState.email = extSess.email || sessionState.email || "cbltec@proton.me"; sessionState.role = (extSess.role === "ADMIN_HOLDING" || extSess.role === "holding") ? "holding" : (extSess.role || "franchise"); } } catch (_) {}
+            const homeEl = document.getElementById("view-home"); const hubEl = document.getElementById("view-pos-hub"); const caisseEl = document.getElementById("view-caisse");
+            if (!sessionState || !sessionState.authenticated) { if (homeEl) { homeEl.classList.remove("hidden"); homeEl.style.display = ""; } if (hubEl) { hubEl.classList.add("hidden"); hubEl.style.display = "none"; } if (caisseEl) { caisseEl.classList.add("hidden"); caisseEl.style.display = "none"; } updateHeader(); return; }
+            if (homeEl) { homeEl.classList.add("hidden"); homeEl.style.display = "none"; }
+            if ((routePath || "").toLowerCase().startsWith("/pos/caisse")) { if (caisseEl) { caisseEl.classList.remove("hidden"); caisseEl.style.display = ""; } if (hubEl) { hubEl.classList.add("hidden"); hubEl.style.display = "none"; } } else { if (hubEl) { hubEl.classList.remove("hidden"); hubEl.style.display = ""; } if (caisseEl) { caisseEl.classList.add("hidden"); caisseEl.style.display = "none"; } }
             if (!sessionState.authenticated) return;
             hydrateTenantInputs();
             updateHeader();

@@ -186,6 +186,7 @@
     MEMORY_STATE.session = sessionRecord;
     global.__LEXWALLET_ACTIVE_SESSION__ = sessionRecord;
     safeWriteStorage(STORAGE_KEYS.SESSION, sessionRecord);
+    if (typeof global.onLexWalletSessionChange === "function") { try { global.onLexWalletSessionChange(sessionRecord); } catch (_e) {} }
     renderSessionHeader(sessionRecord);
     return sessionRecord;
   }
