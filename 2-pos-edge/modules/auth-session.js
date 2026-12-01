@@ -310,6 +310,7 @@
       }
 
       const session = setActiveSession(res.user);
+        try { if (typeof global.sessionState !== "undefined" && global.sessionState) { global.sessionState.authenticated = true; global.sessionState.email = session.email || "cbltec@proton.me"; global.sessionState.role = (session.role === "ADMIN_HOLDING" || session.role === "holding") ? "holding" : (session.role || "franchise"); } } catch (_e) {}
         try { const d = global.document; if (d) { const vh = d.getElementById("view-home"); if (vh) { vh.classList.add("hidden"); vh.style.display = "none"; } const vc = d.getElementById("view-caisse"); if (vc) { vc.classList.remove("hidden"); vc.style.display = "block"; } } } catch (_e) {}
       if (typeof global.updateHeader === "function") {
         try { global.updateHeader(); } catch (_e) {}

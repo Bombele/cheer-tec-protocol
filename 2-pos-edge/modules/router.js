@@ -30,7 +30,7 @@
   }
 
   function hidePosScenesWhenLocked() {
-    var ids = ["view-caisse", "view-pos-hub", "view-holding", "view-invoices", "view-hr", "view-pnl", "view-costs", "view-history", "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner"];
+    var ids = ["view-caisse", "view-pos-hub", "view-holding", "view-invoices", "view-hr", "view-pnl", "view-costs", "view-history", "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner", "caisse-point-zero-root"];
     for (var i = 0; i < ids.length; i += 1) {
       var el = document.getElementById(ids[i]);
       if (el) {
