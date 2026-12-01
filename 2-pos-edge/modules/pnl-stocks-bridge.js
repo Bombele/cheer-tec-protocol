@@ -212,3 +212,32 @@
 
   emitSnapshot();
 })();
+
+/* Ledger v163 sync helper */
+(function () {
+  var LEDGER_KEY = "cheer_pos_ledger_v163";
+  var LEGACY_KEY = "cheer_pos_ledger_v159";
+  function readLedgerV163() {
+    var empty = { sales: [], stock_movements: [], ingredient_movements: [], pnl_entries: [] };
+    if (typeof window === "undefined" || !window.localStorage) return empty;
+    var raw = null;
+    try { raw = window.localStorage.getItem(LEDGER_KEY) || window.localStorage.getItem(LEGACY_KEY); } catch (_) { return empty; }
+    if (!raw) return empty;
+    try {
+      var p = JSON.parse(raw);
+      if (!p || typeof p !== "object") return empty;
+      var movs = Array.isArray(p.ingredient_movements) ? p.ingredient_movements : (Array.isArray(p.stock_movements) ? p.stock_movements : []);
+      return {
+        sales: Array.isArray(p.sales) ? p.sales : [],
+        stock_movements: Array.isArray(p.stock_movements) ? p.stock_movements : movs,
+        ingredient_movements: movs,
+        pnl_entries: Array.isArray(p.pnl_entries) ? p.pnl_entries : []
+      };
+    } catch (_) { return empty; }
+  }
+  if (typeof window !== "undefined") {
+    window.__CHEER_READ_LEDGER_V163__ = readLedgerV163;
+    window.addEventListener("cheer:sale_validated", function () { window.__CHEER_LEDGER_V163__ = readLedgerV163(); }, { passive: true });
+    window.addEventListener("cheer:bridge_updated", function () { window.__CHEER_LEDGER_V163__ = readLedgerV163(); }, { passive: true });
+  }
+})();
