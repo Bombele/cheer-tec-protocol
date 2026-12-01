@@ -606,7 +606,7 @@
   }
 
   function renderCaissePointZero() {
-    try { var __s = window.__LEXWALLET_ACTIVE_SESSION__ || JSON.parse((window.localStorage && window.localStorage.getItem("lexwallet_session_v3")) || "null"); if (!__s || __s.authenticated !== true) return; } catch (_) { return; }
+    try { var __s = window.__LEXWALLET_ACTIVE_SESSION__ || JSON.parse((window.localStorage && window.localStorage.getItem("lexwallet_session_v3")) || "null"); if (!__s || __s.authenticated !== true) { var __vc = document.getElementById("view-caisse"); if (__vc) { __vc.classList.add("hidden"); __vc.style.display = "none"; } var __cr = document.getElementById("caisse-point-zero-root"); if (__cr) { __cr.classList.add("hidden"); __cr.style.display = "none"; } return; } } catch (_) { return; }
     var active = isCaisseRoute();
     var viewCaisse = document.getElementById("view-caisse");
     if (!active) {

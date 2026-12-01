@@ -310,6 +310,7 @@
       }
 
       const session = setActiveSession(res.user);
+        try { const d = global.document; if (d) { const vh = d.getElementById("view-home"); if (vh) { vh.classList.add("hidden"); vh.style.display = "none"; } const vc = d.getElementById("view-caisse"); if (vc) { vc.classList.remove("hidden"); vc.style.display = "block"; } } } catch (_e) {}
       if (typeof global.updateHeader === "function") {
         try { global.updateHeader(); } catch (_e) {}
       }
