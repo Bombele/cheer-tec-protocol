@@ -1,4 +1,4 @@
-/* Module alimente : 2-pos-edge/index.html (#/POS/caisse), panier unifie, modale paiement sans 0.00 EUR, QR tracabilite produits & cheer_pos_ledger_v159 */
+/* Module alimente : 2-pos-edge/index.html (#/POS/caisse), panier unifie, modale paiement sans 0.00 EUR, QR tracabilite produits & cheer_pos_ledger_v163 */
 (function () {
   "use strict";
 
@@ -12,7 +12,7 @@
 
   var STORAGE_KEYS = {
     cart: "lexwallet_caisse_pz_cart_v1",
-    ledger: "cheer_pos_ledger_v159",
+    ledger: "cheer_pos_ledger_v163",
     audit: "lexwallet_caisse_pz_audit_v1",
     lastTicket: "lexwallet_caisse_pz_last_ticket_v1"
   };
