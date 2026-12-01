@@ -84,6 +84,7 @@
   }
 
   function applyVisibility() {
+    try { const __s = window.__LEXWALLET_ACTIVE_SESSION__ || JSON.parse((window.localStorage && window.localStorage.getItem("lexwallet_session_v3")) || "null"); if (!__s || __s.authenticated !== true) return; } catch (_) { return; }
     if (state.isApplying) return;
     state.isApplying = true;
 
