@@ -57,6 +57,7 @@
   }
 
   function syncActiveViewPanels(routePath) {
+    try { var __s = window.__LEXWALLET_ACTIVE_SESSION__ || JSON.parse((window.localStorage && window.localStorage.getItem("lexwallet_session_v3")) || "null"); if (!__s || __s.authenticated !== true) { var __ids = ["view-caisse","view-pos-hub","view-holding","view-invoices","view-hr","view-pnl","view-costs","view-history","pos-subnav","cc-v164-module-stage","cc-v164-route-banner"]; for (var __i = 0; __i < __ids.length; __i += 1) { var __e = document.getElementById(__ids[__i]); if (__e) { __e.classList.add("hidden"); __e.style.display = "none"; } } return; } } catch (_) { return; }
     var cleanRoute = normalizePath(routePath);
     var lower = cleanRoute.toLowerCase();
     var isCaisse = lower === "/pos/caisse" || lower.indexOf("/pos/caisse/") === 0;
