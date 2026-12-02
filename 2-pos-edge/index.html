@@ -1148,21 +1148,54 @@
         function computeStockState() {
             const t = getActiveTenant();
             const consumedMap = {};
+            const soldItemCounts = {};
             t.ingredients.forEach(ing => { consumedMap[ing.id] = 0; });
 
             const validTickets = (t.transactions || []).filter(tx => !tx.is_test && !tx.cancelled);
             validTickets.forEach(tx => {
                 (tx.items || []).forEach(line => {
+                    const lineQty = Math.max(0, Number(line.qty || 1));
+                    const skuKey = String(line.sku || line.name || "ITEM").trim();
+                    if (skuKey) {
+                        if (!soldItemCounts[skuKey]) {
+                            soldItemCounts[skuKey] = { sku: line.sku || "", name: line.name || skuKey, cat: line.cat || line.rubric || "article", qty: 0 };
+                        }
+                        soldItemCounts[skuKey].qty += lineQty;
+                    }
+
                     const rec = getRecipeForItem(line);
-                    const lineQty = Math.max(0, Number(line.qty || 0));
                     Object.keys(rec).forEach(ingId => {
                         const qtyPerUnit = Number(rec[ingId] || 0);
                         consumedMap[ingId] = (consumedMap[ingId] || 0) + (qtyPerUnit * lineQty);
                     });
+
+                    if (Array.isArray(line.bom)) {
+                        line.bom.forEach(b => {
+                            if (!b || !b.sku) return;
+                            const bQty = Number(b.qty || 0) * lineQty;
+                            consumedMap[b.sku] = (consumedMap[b.sku] || 0) + bQty;
+                        });
+                    }
                 });
             });
 
-            return t.ingredients.map(ing => {
+            try {
+                const rawLedger = window.localStorage ? (window.localStorage.getItem("cheer_pos_ledger_v163") || window.localStorage.getItem("cheer_pos_ledger_v159")) : null;
+                if (rawLedger) {
+                    const parsedLedger = JSON.parse(rawLedger);
+                    const movs = Array.isArray(parsedLedger && parsedLedger.stock_movements) ? parsedLedger.stock_movements : [];
+                    const seenTx = new Set(validTickets.map(tx => String(tx.id || "")));
+                    movs.forEach(m => {
+                        if (!m || !m.sku || seenTx.has(String(m.txId || m.ticket_id || ""))) return;
+                        const delta = Number(m.delta_qty || 0);
+                        if (delta < 0) {
+                            consumedMap[m.sku] = (consumedMap[m.sku] || 0) + Math.abs(delta);
+                        }
+                    });
+                }
+            } catch (_) {}
+
+            const rows = t.ingredients.map(ing => {
                 const initialQty = Number(ing.initialQty || 0);
                 const consumedQty = Number(consumedMap[ing.id] || 0);
                 const wasteQty = Math.max(0, Number(ing.wasteQty || 0));
@@ -1181,6 +1214,9 @@
                     suggestedQty: needsOrder ? Math.max(Number(ing.orderQty || 50), (minThreshold - currentQty) + Number(ing.orderQty || 50)) : 0
                 };
             });
+
+            rows._soldItems = Object.values(soldItemCounts).sort((a, b) => b.qty - a.qty);
+            return rows;
         }
 
         function getVatRateForItem(item, st) { const t = getActiveTenant(); const pct = st === 'emporter' ? Number(t.fiscal.vatTakeoutPct || 0) : Number(t.fiscal.vatPlacePct || 0); return { rubricKey: item.baseGroup, rubricLabel: st === 'emporter' ? 'Emporter' : 'Sur Place', rate: pct / 100 }; }
@@ -1284,7 +1320,7 @@
             const validCount = (t.transactions || []).filter(tx => !tx.is_test && !tx.cancelled).length;
             const totalUnitsSold = (t.transactions || []).filter(tx => !tx.is_test && !tx.cancelled).reduce((sum, tx) => sum + (tx.items || []).reduce((s2, l) => s2 + Number(l.qty || 0), 0), 0);
             document.getElementById('stock-tickets-summary').innerText =
-                `Calcul réel sur ${validCount} ticket(s) validé(s) (${totalUnitsSold} article(s) facturé(s)) • Plats & Boissons inclus.`;
+                `Calcul réel sur ${validCount} ticket(s) validé(s) (${totalUnitsSold} article(s) facturé(s)) • Plats & Boissons inclus` + (st._soldItems && st._soldItems.length ? ` : ` + st._soldItems.slice(0, 6).map(x => `${x.name} (x${x.qty})`).join(", ") : "");
 
             renderSupplierPortfolioCheckboxes(editingSupplierId ? t.ingredients.filter(i => i.supplierId === editingSupplierId).map(i => i.id) : Array.from(document.querySelectorAll('.sup-ing-chk:checked')).map(el => el.value));
             document.getElementById('stock-table-body').innerHTML = st.map(s => {
