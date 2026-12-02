@@ -1,9 +1,12 @@
-/* Module alimente : 2-pos-edge/index.html, 2-pos-edge/modules/router.js et cheer_pos_ledger_v163 */
+/* Module alimente : 2-pos-edge/index.html, caisse.js, holding-fiscal-guard.js, cheer_pos_ledger_v163 et lexwallet_tenant_store_v4 */
 (function () {
+  "use strict";
+
   var LEDGER_KEY = "cheer_pos_ledger_v163";
-  var LEGACY_KEY = "cheer_pos_ledger_v159";
-  var MAX_RECORDS = 250;
+  var HOLDING_ADMIN = "cbltec@proton.me";
+  var MAX_AUDIT = 120;
   var sealing = false;
+  var auditTrail = [];
 
   function safeParse(raw) {
     if (!raw || typeof raw !== "string") return null;
@@ -15,114 +18,94 @@
     }
   }
 
-  function finiteOrZero(val) {
-    var n = Number(val);
-    return Number.isFinite(n) ? n : 0;
-  }
-
-  function sanitizeSales(arr) {
-    if (!Array.isArray(arr)) return [];
-    var seen = Object.create(null);
-    var out = [];
-    for (var i = 0; i < arr.length && out.length < MAX_RECORDS; i += 1) {
-      var item = arr[i];
-      if (!item || typeof item !== "object") continue;
-      var id = String(item.id || item.ticket_id || item.txId || "").trim();
-      if (!id || seen[id]) continue;
-      seen[id] = true;
-      var ttc = finiteOrZero(item.total_ttc !== undefined ? item.total_ttc : item.totalTtc);
-      var ht = finiteOrZero(item.total_ht !== undefined ? item.total_ht : (item.netHt !== undefined ? item.netHt : (ttc / 1.12)));
-      var vat = finiteOrZero(item.vat !== undefined ? item.vat : (item.vatAmount !== undefined ? item.vatAmount : Math.max(0, ttc - ht)));
-      var cogs = finiteOrZero(item.cogs !== undefined ? item.cogs : item.cogsTotal);
-      out.push(Object.assign({}, item, {
-        id: id,
-        ticket_id: id,
-        total_ht: Number(ht.toFixed(2)),
-        vat: Number(vat.toFixed(2)),
-        total_ttc: Number(ttc.toFixed(2)),
-        cogs: Number(cogs.toFixed(2)),
-        is_test: Boolean(item.is_test || item.isTest),
-        cancelled: Boolean(item.cancelled)
-      }));
+  function fnv1aHex(str) {
+    var s = String(str || "");
+    var h = 0x811c9dc5;
+    for (var i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
     }
-    return out;
+    return ("00000000" + (h >>> 0).toString(16)).slice(-8);
   }
 
-  function sanitizeMovements(arr) {
-    if (!Array.isArray(arr)) return [];
-    var seen = Object.create(null);
-    var out = [];
-    for (var i = 0; i < arr.length && out.length < MAX_RECORDS; i += 1) {
-      var m = arr[i];
-      if (!m || typeof m !== "object") continue;
-      var sku = String(m.sku || m.ingredient_sku || m.product_sku || "").trim();
-      var txId = String(m.txId || m.ticket_id || "").trim();
-      var delta = finiteOrZero(m.delta_qty);
-      if (!sku || delta === 0) continue;
-      var sig = txId + "|" + sku + "|" + String(m.name || "") + "|" + delta.toFixed(4);
-      if (seen[sig]) continue;
-      seen[sig] = true;
-      out.push(Object.assign({}, m, {
-        sku: sku,
-        delta_qty: Number(delta.toFixed(4))
-      }));
+  function readLedgerSafe() {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return { version: "v163", sales: [] };
     }
-    return out;
+    try {
+      if (window.CheerPosBridgeState && typeof window.CheerPosBridgeState.readLedger === "function") {
+        return window.CheerPosBridgeState.readLedger();
+      }
+    } catch (_) {}
+    var parsed = safeParse(window.localStorage.getItem(LEDGER_KEY));
+    return parsed && typeof parsed === "object" ? parsed : { version: "v163", sales: [] };
   }
 
-  function sanitizePnl(arr) {
-    if (!Array.isArray(arr)) return [];
-    var seen = Object.create(null);
-    var out = [];
-    for (var i = 0; i < arr.length && out.length < MAX_RECORDS; i += 1) {
-      var p = arr[i];
-      if (!p || typeof p !== "object") continue;
-      var txId = String(p.txId || p.ticket_id || p.id || "").trim();
-      if (!txId || seen[txId]) continue;
-      seen[txId] = true;
-      out.push({
-        txId: txId,
-        date: String(p.date || new Date().toISOString().slice(0, 10)),
-        revenue_ttc: Number(finiteOrZero(p.revenue_ttc !== undefined ? p.revenue_ttc : p.total_ttc).toFixed(2)),
-        revenue_ht: Number(finiteOrZero(p.revenue_ht !== undefined ? p.revenue_ht : p.total_ht).toFixed(2)),
-        vat_amount: Number(finiteOrZero(p.vat_amount !== undefined ? p.vat_amount : p.vat).toFixed(2)),
-        cogs: Number(finiteOrZero(p.cogs).toFixed(2)),
-        ts: String(p.ts || p.created_at || new Date().toISOString())
-      });
-    }
-    return out;
+  function computeLedgerSeal(ledger) {
+    var sales = Array.isArray(ledger && ledger.sales) ? ledger.sales : [];
+    var compact = sales.slice(0, 250).map(function (tx) {
+      return [
+        String((tx && (tx.id || tx.ticket_id)) || ""),
+        String((tx && tx.timestamp) || ""),
+        String((tx && (tx.total_ttc !== undefined ? tx.total_ttc : tx.totalTtc)) || "0")
+      ].join(":");
+    }).join("|");
+    return fnv1aHex(HOLDING_ADMIN + "|" + sales.length + "|" + compact);
   }
 
-  function sealLedger() {
-    if (sealing) return null;
-    if (typeof window === "undefined" || !window.localStorage) return null;
+  function sealLedgerNow() {
+    if (sealing || typeof window === "undefined") return null;
     sealing = true;
     try {
-      var raw = safeParse(window.localStorage.getItem(LEDGER_KEY)) || safeParse(window.localStorage.getItem(LEGACY_KEY)) || {};
-      var sealed = {
-        sales: sanitizeSales(raw.sales),
-        stock_movements: sanitizeMovements(raw.stock_movements),
-        ingredient_movements: sanitizeMovements(raw.ingredient_movements),
-        product_movements: sanitizeMovements(raw.product_movements),
-        pnl_entries: sanitizePnl(raw.pnl_entries)
+      var ledger = readLedgerSafe();
+      var seal = computeLedgerSeal(ledger);
+      var salesCount = Array.isArray(ledger.sales) ? ledger.sales.length : 0;
+
+      if (window.localStorage) {
+        ledger.integrity_seal = seal;
+        ledger.admin = HOLDING_ADMIN;
+        ledger.updated_at = new Date().toISOString();
+        try {
+          window.localStorage.setItem(LEDGER_KEY, JSON.stringify(ledger));
+        } catch (_) {}
+      }
+
+      var entry = {
+        ts: new Date().toISOString(),
+        admin: HOLDING_ADMIN,
+        sales_count: salesCount,
+        seal: seal
       };
-      window.localStorage.setItem(LEDGER_KEY, JSON.stringify(sealed));
-      window.__CHEER_LEDGER_V163__ = sealed;
-      return sealed;
-    } catch (_) {
-      return null;
+      auditTrail.unshift(entry);
+      if (auditTrail.length > MAX_AUDIT) {
+        auditTrail.length = MAX_AUDIT;
+      }
+      return entry;
     } finally {
       sealing = false;
     }
   }
 
+  function verifyLedgerIntegrity() {
+    var ledger = readLedgerSafe();
+    var computed = computeLedgerSeal(ledger);
+    var stored = String(ledger.integrity_seal || "");
+    return {
+      ok: Boolean(stored && stored === computed),
+      storedSeal: stored,
+      computedSeal: computed,
+      salesCount: Array.isArray(ledger.sales) ? ledger.sales.length : 0
+    };
+  }
+
   window.CheerOpsLedgerGuard = Object.freeze({
-    sealNow: sealLedger
+    adminEmail: HOLDING_ADMIN,
+    sealNow: sealLedgerNow,
+    verifyLedger: verifyLedgerIntegrity,
+    getAuditTrail: function () { return auditTrail.slice(); }
   });
 
-  sealLedger();
-
   window.addEventListener("cheer:sale_validated", function () {
-    sealLedger();
+    sealLedgerNow();
   }, { passive: true });
 })();
