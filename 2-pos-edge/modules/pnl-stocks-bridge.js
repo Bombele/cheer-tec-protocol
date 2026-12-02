@@ -29,6 +29,8 @@
   function defaultLedger() {
     return {
       version: "v163",
+      admin: "cbltec@proton.me",
+      integrity_seal: "",
       sales: [],
       ingredient_movements: [],
       product_movements: [],
@@ -43,6 +45,8 @@
     if (!parsed) return defaultLedger();
     return {
       version: String(parsed.version || "v163"),
+      admin: String(parsed.admin || "cbltec@proton.me"),
+      integrity_seal: String(parsed.integrity_seal || ""),
       sales: Array.isArray(parsed.sales) ? parsed.sales.slice(0, MAX_SALES) : [],
       ingredient_movements: Array.isArray(parsed.ingredient_movements) ? parsed.ingredient_movements.slice(0, MAX_SALES) : [],
       product_movements: Array.isArray(parsed.product_movements) ? parsed.product_movements.slice(0, MAX_SALES) : [],
@@ -53,12 +57,15 @@
 
   function writeLedger(ledgerObj) {
     if (typeof window === "undefined" || !window.localStorage) return false;
+    var src = ledgerObj && typeof ledgerObj === "object" ? ledgerObj : {};
     var clean = {
       version: "v163",
-      sales: Array.isArray(ledgerObj && ledgerObj.sales) ? ledgerObj.sales.slice(0, MAX_SALES) : [],
-      ingredient_movements: Array.isArray(ledgerObj && ledgerObj.ingredient_movements) ? ledgerObj.ingredient_movements.slice(0, MAX_SALES) : [],
-      product_movements: Array.isArray(ledgerObj && ledgerObj.product_movements) ? ledgerObj.product_movements.slice(0, MAX_SALES) : [],
-      stock_movements: Array.isArray(ledgerObj && ledgerObj.stock_movements) ? ledgerObj.stock_movements.slice(0, MAX_SALES) : [],
+      admin: String(src.admin || "cbltec@proton.me"),
+      integrity_seal: String(src.integrity_seal || ""),
+      sales: Array.isArray(src.sales) ? src.sales.slice(0, MAX_SALES) : [],
+      ingredient_movements: Array.isArray(src.ingredient_movements) ? src.ingredient_movements.slice(0, MAX_SALES) : [],
+      product_movements: Array.isArray(src.product_movements) ? src.product_movements.slice(0, MAX_SALES) : [],
+      stock_movements: Array.isArray(src.stock_movements) ? src.stock_movements.slice(0, MAX_SALES) : [],
       updated_at: new Date().toISOString()
     };
     try {
