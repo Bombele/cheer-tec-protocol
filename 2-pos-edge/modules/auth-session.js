@@ -316,7 +316,7 @@
         try { global.updateHeader(); } catch (_e) {}
       }
       if (typeof global.syncActiveView === "function") {
-        try { global.syncActiveView("/POS/caisse"); } catch (_e) {}
+        try { global.syncActiveView("/POS"); } catch (_e) {}
       }
       navigateRoute("/POS/caisse");
       return { ok: true, session: session, route: "/POS/caisse" };

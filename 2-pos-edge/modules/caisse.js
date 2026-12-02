@@ -389,6 +389,39 @@
     window.dispatchEvent(new CustomEvent("cheer:sale_validated", {
       detail: saleRecord
     }));
+    try {
+      var bridge = window.CheerPosBridgeState;
+      if (bridge && typeof bridge.recordSale === "function") {
+        var bridgeItems = (saleRecord.items || []).map(function (it) {
+          return { sku: it.sku, name: it.name, qty: Number(it.qty || 1), unitPrice: Number(it.ttc || 0), cogs: Number(it.cogs || 0) };
+        });
+        bridge.recordSale({ ticketId: saleRecord.id, total: Number(totals.totalTtc || 0), tax: Number(totals.vatAmount || 0), cogs: Number(totals.cogsTotal || 0), qrPayload: saleRecord.qr_payload, items: bridgeItems });
+      }
+    } catch (_bridgeErr) {}
+    try {
+      if (typeof window.getActiveTenant === "function" && typeof window.tenantStore === "object" && window.tenantStore) {
+        var t = window.getActiveTenant();
+        if (t && Array.isArray(t.transactions)) {
+          var alreadyStored = t.transactions.some(function (tx) { return tx && tx.id === saleRecord.id; });
+          if (!alreadyStored) {
+            var dayStr = String(saleRecord.timestamp || "").slice(0, 10) || (new Date().toISOString().slice(0, 10));
+            t.transactions.unshift({ id: saleRecord.id, date: dayStr, mode: saleRecord.saleMode === "emporter" ? "takeout" : "dine_in", totalTtc: Number(totals.totalTtc || 0), netHt: Number(totals.netHt || 0), vatAmount: Number(totals.vatAmount || 0), cogsTotal: Number(totals.cogsTotal || 0), items: (saleRecord.items || []).map(function (i) { return { sku: i.sku, name: i.name, qty: Number(i.qty || 1), unitTtc: Number(i.ttc || 0), rubric: i.cat || "plat" }; }) });
+            t.transactions = t.transactions.slice(0, 400);
+            if (typeof window.persistLocalOnly === "function") { try { window.persistLocalOnly(); } catch (_pErr) {} }
+          }
+        }
+      }
+    } catch (_tenantErr) {}
+    try {
+      if (window.CheerBridgeStorageSync && typeof window.CheerBridgeStorageSync.syncNow === "function") { window.CheerBridgeStorageSync.syncNow(); }
+      if (window.CheerBridgeDomSync && typeof window.CheerBridgeDomSync.syncNow === "function") { window.CheerBridgeDomSync.syncNow(); }
+      if (typeof window.updatePnL === "function") { window.updatePnL(); }
+      if (typeof window.updateCostsView === "function") { window.updateCostsView(); }
+      if (typeof window.updateStockView === "function") { window.updateStockView(); }
+      if (typeof window.renderInvoicesView === "function") { window.renderInvoicesView(); }
+      if (typeof window.renderHrPayrollAndBadges === "function") { window.renderHrPayrollAndBadges(); }
+      if (typeof window.renderFiscalSummary === "function") { window.renderFiscalSummary(); }
+    } catch (_modSyncErr) {}
   }
 
   function validateTicketNow() {
