@@ -6,7 +6,7 @@
   var renderCounter = 0;
 
   var MODULES = {
-    "caisse": { hash: "#/POS/caisse", title: "Caisse POS • CHEER-FLAGSHIP-01", isCaisse: true },
+    "caisse": { hash: "#/POS", title: "Caisse POS • CHEER-FLAGSHIP-01", isCaisse: true },
     "stocks": { hash: "#/POS/stocks", title: "Stocks & Ingrédients • CHEER-FLAGSHIP-01" },
     "pnl": { hash: "#/POS/pnl", title: "P&L & Tickets • CHEER-FLAGSHIP-01" },
     "factures": { hash: "#/POS/factures", title: "Factures & Pré-compta • CHEER-FLAGSHIP-01" },
@@ -41,14 +41,14 @@
   }
 
   function getActiveKeyFromHash() {
-    var h = String(window.location.hash || "#/POS/caisse").toLowerCase();
+    var h = String(window.location.hash || "#/POS").toLowerCase();
     if (h.indexOf("stocks") !== -1 || h.indexOf("ingredient") !== -1) return "stocks";
     if (h.indexOf("pnl") !== -1 || h.indexOf("ticket") !== -1) return "pnl";
     if (h.indexOf("facture") !== -1 || h.indexOf("invoice") !== -1 || h.indexOf("compta") !== -1) return "factures";
     if (h.indexOf("/rh") !== -1 || h.indexOf("badge") !== -1 || h.indexOf("paie") !== -1) return "rh";
     if (h.indexOf("holding") !== -1 || h.indexOf("kyc") !== -1) return "holding";
     if (h === "#/pos" || h === "#/pos/") return "hub";
-    return "caisse";
+    return "hub";
   }
 
   function ensureStage() {
@@ -76,7 +76,7 @@
     }
 
     var key = forceKey || getActiveKeyFromHash();
-    var meta = MODULES[key] || MODULES["caisse"];
+    var meta = MODULES[key] || MODULES["hub"];
     var stage = ensureStage();
     stage.classList.remove("hidden");
     stage.style.display = "";
@@ -98,7 +98,7 @@
     if (backBtn && !backBtn.dataset.bound) {
       backBtn.dataset.bound = "1";
       backBtn.addEventListener("click", function () {
-        window.location.hash = "#/POS/caisse";
+        window.location.hash = "#/POS";
         renderActiveModule("caisse");
       });
     }

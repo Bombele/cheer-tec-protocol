@@ -318,7 +318,7 @@
       if (typeof global.syncActiveView === "function") {
         try { global.syncActiveView("/POS"); } catch (_e) {}
       }
-      navigateRoute("/POS/caisse");
+      navigateRoute("/POS");
       return { ok: true, session: session, route: "/POS" };
     }
 
