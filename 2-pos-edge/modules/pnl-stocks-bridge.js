@@ -1,243 +1,166 @@
-(() => {
-  "use strict";
-
-  // Bornes strictes pour eviter la saturation RAM et les boucles infinies
-  const MAX_TICKS = 12;
-  const MAX_LEDGER_ITEMS = 500;
-  const MAX_PROCESSED_IDS = 500;
-  const TICK_INTERVAL_MS = 2500;
-
-  const state = {
-    ticks: 0,
-    timerId: null,
-    processedIds: [],
-    pnl: {
-      grossSales: 0,
-      taxCollected: 0,
-      cogsEstimated: 0,
-      netMargin: 0,
-      orderCount: 0,
-      zReportCount: 0,
-      lastSaleAt: null
-    },
-    stocks: {},
-    tickets: [],
-    ledger: []
-  };
-
-  function safeNumber(val, fallback = 0) {
-    const n = Number(val);
-    return Number.isFinite(n) ? n : fallback;
-  }
-
-  function pushBounded(arr, item, maxLen) {
-    arr.push(item);
-    if (arr.length > maxLen) {
-      arr.splice(0, arr.length - maxLen);
-    }
-  }
-
-  function normalizeSalePayload(raw) {
-    const data = raw && typeof raw === "object" ? raw : {};
-    const saleId = String(
-      data.saleId || data.id || data.orderId || `SALE-${Date.now()}-${state.pnl.orderCount + 1}`
-    );
-    const itemsRaw = Array.isArray(data.items) ? data.items.slice(0, 100) : [];
-    const items = itemsRaw.map((it, idx) => ({
-      sku: String(it.sku || it.code || it.id || `SKU-${idx + 1}`),
-      name: String(it.name || it.label || "Article POS"),
-      qty: Math.max(0, safeNumber(it.qty ?? it.quantity, 1)),
-      unitPrice: Math.max(0, safeNumber(it.unitPrice ?? it.price, 0)),
-      unitCost: Math.max(0, safeNumber(it.unitCost ?? it.cost, 0))
-    }));
-
-    const computedTotal = items.reduce((acc, it) => acc + it.qty * it.unitPrice, 0);
-    const computedCost = items.reduce((acc, it) => acc + it.qty * it.unitCost, 0);
-    const grossSales = Math.max(0, safeNumber(data.total ?? data.grossSales, computedTotal));
-    const taxRate = Math.max(0, Math.min(1, safeNumber(data.taxRate, 0)));
-    const taxCollected = Math.max(
-      0,
-      safeNumber(data.tax ?? data.taxCollected, Number((grossSales * taxRate).toFixed(2)))
-    );
-    const cogsEstimated = Math.max(0, safeNumber(data.cogs ?? data.cogsEstimated, computedCost));
-
-    return {
-      saleId,
-      timestamp: data.timestamp || new Date().toISOString(),
-      paymentMethod: String(data.paymentMethod || data.method || "CASH"),
-      items,
-      grossSales,
-      taxCollected,
-      cogsEstimated
-    };
-  }
-
-  function updateStocksAndPnl(sale) {
-    if (state.processedIds.includes(sale.saleId)) {
-      return false;
-    }
-    pushBounded(state.processedIds, sale.saleId, MAX_PROCESSED_IDS);
-
-    for (let i = 0; i < sale.items.length; i += 1) {
-      const item = sale.items[i];
-      const current = state.stocks[item.sku] || {
-        sku: item.sku,
-        name: item.name,
-        remainingQty: 0,
-        soldQty: 0,
-        lastUpdated: sale.timestamp
-      };
-      current.name = item.name || current.name;
-      current.soldQty = Number((current.soldQty + item.qty).toFixed(3));
-      current.remainingQty = Number((current.remainingQty - item.qty).toFixed(3));
-      current.lastUpdated = sale.timestamp;
-      state.stocks[item.sku] = current;
-    }
-
-    state.pnl.grossSales = Number((state.pnl.grossSales + sale.grossSales).toFixed(2));
-    state.pnl.taxCollected = Number((state.pnl.taxCollected + sale.taxCollected).toFixed(2));
-    state.pnl.cogsEstimated = Number((state.pnl.cogsEstimated + sale.cogsEstimated).toFixed(2));
-    state.pnl.netMargin = Number(
-      (state.pnl.grossSales - state.pnl.taxCollected - state.pnl.cogsEstimated).toFixed(2)
-    );
-    state.pnl.orderCount += 1;
-    state.pnl.lastSaleAt = sale.timestamp;
-
-    const ticket = {
-      ticketId: `TKT-${sale.saleId}`,
-      saleId: sale.saleId,
-      createdAt: sale.timestamp,
-      total: sale.grossSales,
-      tax: sale.taxCollected,
-      qrPayload: JSON.stringify({
-        t: sale.saleId,
-        a: sale.grossSales,
-        ts: sale.timestamp
-      })
-    };
-    pushBounded(state.tickets, ticket, MAX_LEDGER_ITEMS);
-
-    pushBounded(
-      state.ledger,
-      {
-        saleId: sale.saleId,
-        timestamp: sale.timestamp,
-        grossSales: sale.grossSales,
-        netMargin: Number((sale.grossSales - sale.taxCollected - sale.cogsEstimated).toFixed(2))
-      },
-      MAX_LEDGER_ITEMS
-    );
-
-    return true;
-  }
-
-  function emitSnapshot() {
-    const snapshot = {
-      pnl: { ...state.pnl },
-      stocks: { ...state.stocks },
-      latestTicket: state.tickets[state.tickets.length - 1] || null,
-      ticketsCount: state.tickets.length,
-      ledgerCount: state.ledger.length
-    };
-
-    window.CheerPosBridgeState = Object.freeze({
-      getSnapshot: () => ({
-        pnl: { ...state.pnl },
-        stocks: Object.fromEntries(
-          Object.entries(state.stocks).map(([k, v]) => [k, { ...v }])
-        ),
-        tickets: state.tickets.slice(-50),
-        ledger: state.ledger.slice(-50)
-      }),
-      recordSale: (payload) => {
-        const sale = normalizeSalePayload(payload);
-        const applied = updateStocksAndPnl(sale);
-        if (applied) {
-          emitSnapshot();
-        }
-        return applied;
-      },
-      closeZReport: () => {
-        state.pnl.zReportCount += 1;
-        const zSnapshot = {
-          zNumber: state.pnl.zReportCount,
-          closedAt: new Date().toISOString(),
-          grossSales: state.pnl.grossSales,
-          taxCollected: state.pnl.taxCollected,
-          cogsEstimated: state.pnl.cogsEstimated,
-          netMargin: state.pnl.netMargin,
-          orderCount: state.pnl.orderCount
-        };
-        if (typeof window.dispatchEvent === "function") {
-          window.dispatchEvent(new CustomEvent("cheer:z_report_closed", { detail: zSnapshot }));
-        }
-        return zSnapshot;
-      },
-      stopHeartbeat: () => {
-        if (state.timerId !== null) {
-          clearInterval(state.timerId);
-          state.timerId = null;
-        }
-      }
-    });
-
-    if (typeof window.dispatchEvent === "function") {
-      window.dispatchEvent(new CustomEvent("cheer:bridge_updated", { detail: snapshot }));
-    }
-  }
-
-  function handleSaleEvent(event) {
-    const detail = event && event.detail ? event.detail : event;
-    const sale = normalizeSalePayload(detail);
-    const applied = updateStocksAndPnl(sale);
-    if (applied) {
-      emitSnapshot();
-    }
-  }
-
-  // Ecoute l'evenement emis par caisse-unified-v165.js / pos-core-engine.js
-  window.addEventListener("cheer:sale_validated", handleSaleEvent, { passive: true });
-
-  // Heartbeat borne par MAX_TICKS (jamais infini)
-  state.timerId = setInterval(() => {
-    state.ticks += 1;
-    if (state.ticks >= MAX_TICKS) {
-      if (state.timerId !== null) {
-        clearInterval(state.timerId);
-        state.timerId = null;
-      }
-      return;
-    }
-  }, TICK_INTERVAL_MS);
-
-  emitSnapshot();
-})();
-
-/* Ledger v163 sync helper */
+/* Module alimente : 2-pos-edge/index.html, bridge-storage-sync.js, bridge-dom-sync.js, ops-ledger-guard.js et cheer_pos_ledger_v163 */
 (function () {
   var LEDGER_KEY = "cheer_pos_ledger_v163";
   var LEGACY_KEY = "cheer_pos_ledger_v159";
-  function readLedgerV163() {
-    var empty = { sales: [], stock_movements: [], ingredient_movements: [], pnl_entries: [] };
-    if (typeof window === "undefined" || !window.localStorage) return empty;
-    var raw = null;
-    try { raw = window.localStorage.getItem(LEDGER_KEY) || window.localStorage.getItem(LEGACY_KEY); } catch (_) { return empty; }
-    if (!raw) return empty;
+  var TENANT_KEY = "lexwallet_tenant_store_v4";
+  var MAX_ITEMS = 250;
+
+  function safeParse(raw) {
+    if (!raw || typeof raw !== "string") return null;
     try {
-      var p = JSON.parse(raw);
-      if (!p || typeof p !== "object") return empty;
-      var movs = Array.isArray(p.ingredient_movements) ? p.ingredient_movements : (Array.isArray(p.stock_movements) ? p.stock_movements : []);
-      return {
-        sales: Array.isArray(p.sales) ? p.sales : [],
-        stock_movements: Array.isArray(p.stock_movements) ? p.stock_movements : movs,
-        ingredient_movements: movs,
-        pnl_entries: Array.isArray(p.pnl_entries) ? p.pnl_entries : []
-      };
-    } catch (_) { return empty; }
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) {
+      return null;
+    }
   }
-  if (typeof window !== "undefined") {
-    window.__CHEER_READ_LEDGER_V163__ = readLedgerV163;
-    window.addEventListener("cheer:sale_validated", function () { window.__CHEER_LEDGER_V163__ = readLedgerV163(); }, { passive: true });
-    window.addEventListener("cheer:bridge_updated", function () { window.__CHEER_LEDGER_V163__ = readLedgerV163(); }, { passive: true });
+
+  function readLedgerV163() {
+    var empty = {
+      sales: [],
+      stock_movements: [],
+      ingredient_movements: [],
+      product_movements: [],
+      pnl_entries: []
+    };
+    if (typeof window === "undefined" || !window.localStorage) return empty;
+    var parsed = null;
+    try {
+      parsed = safeParse(window.localStorage.getItem(LEDGER_KEY)) || safeParse(window.localStorage.getItem(LEGACY_KEY));
+    } catch (_) {
+      parsed = null;
+    }
+    if (!parsed) return empty;
+    return {
+      sales: Array.isArray(parsed.sales) ? parsed.sales.slice(0, MAX_ITEMS) : [],
+      stock_movements: Array.isArray(parsed.stock_movements) ? parsed.stock_movements.slice(0, MAX_ITEMS) : [],
+      ingredient_movements: Array.isArray(parsed.ingredient_movements) ? parsed.ingredient_movements.slice(0, MAX_ITEMS) : [],
+      product_movements: Array.isArray(parsed.product_movements) ? parsed.product_movements.slice(0, MAX_ITEMS) : [],
+      pnl_entries: Array.isArray(parsed.pnl_entries) ? parsed.pnl_entries.slice(0, MAX_ITEMS) : []
+    };
   }
+
+  function writeLedgerV163(ledger) {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    try {
+      window.localStorage.setItem(LEDGER_KEY, JSON.stringify({
+        sales: Array.isArray(ledger.sales) ? ledger.sales.slice(0, MAX_ITEMS) : [],
+        stock_movements: Array.isArray(ledger.stock_movements) ? ledger.stock_movements.slice(0, MAX_ITEMS) : [],
+        ingredient_movements: Array.isArray(ledger.ingredient_movements) ? ledger.ingredient_movements.slice(0, MAX_ITEMS) : [],
+        product_movements: Array.isArray(ledger.product_movements) ? ledger.product_movements.slice(0, MAX_ITEMS) : [],
+        pnl_entries: Array.isArray(ledger.pnl_entries) ? ledger.pnl_entries.slice(0, MAX_ITEMS) : []
+      }));
+    } catch (_) {}
+  }
+
+  function normalizeTicket(sale) {
+    if (!sale || typeof sale !== "object") return null;
+    var id = String(sale.id || sale.ticket_id || sale.txId || ("TKT-" + Date.now()));
+    var tsIso = String(sale.created_at || sale.timestamp || sale.ts || new Date().toISOString());
+    var dateStr = String(sale.date || tsIso.slice(0, 10) || new Date().toISOString().slice(0, 10));
+    var timeStr = String(sale.time || tsIso.slice(11, 19) || "00:00:00");
+    var ttc = Number(sale.total_ttc !== undefined ? sale.total_ttc : (sale.totalTtc !== undefined ? sale.totalTtc : (sale.total || 0)));
+    var ht = Number(sale.total_ht !== undefined ? sale.total_ht : (sale.netHt !== undefined ? sale.netHt : (ttc / 1.12)));
+    var vat = Number(sale.vat !== undefined ? sale.vat : (sale.vatAmount !== undefined ? sale.vatAmount : (sale.tax !== undefined ? sale.tax : Math.max(0, ttc - ht))));
+    var cogs = Number(sale.cogs !== undefined ? sale.cogs : (sale.cogsTotal !== undefined ? sale.cogsTotal : 0));
+    return {
+      id: id,
+      ticket_id: id,
+      date: dateStr,
+      time: timeStr,
+      created_at: sale.created_at || (dateStr + " " + timeStr),
+      is_test: Boolean(sale.is_test || sale.isTest),
+      cancelled: Boolean(sale.cancelled),
+      sale_type: sale.sale_type || (sale.saleMode === "emporter" || sale.mode === "takeout" ? "emporter" : "sur_place"),
+      total_ht: Number((isNaN(ht) ? 0 : ht).toFixed(2)),
+      vat: Number((isNaN(vat) ? 0 : vat).toFixed(2)),
+      total_ttc: Number((isNaN(ttc) ? 0 : ttc).toFixed(2)),
+      cogs: Number((isNaN(cogs) ? 0 : cogs).toFixed(2)),
+      items: Array.isArray(sale.items) ? sale.items.slice() : []
+    };
+  }
+
+  function refreshViews() {
+    if (typeof window === "undefined") return;
+    var fns = ["updatePnL", "updateStockView", "updateHistory", "updateCostsView"];
+    for (var i = 0; i < fns.length; i += 1) {
+      var fn = window[fns[i]];
+      if (typeof fn === "function") {
+        try { fn(); } catch (_) {}
+      }
+    }
+  }
+
+  function recordSaleIntoBridge(payload) {
+    if (!payload || typeof payload !== "object") return null;
+    var norm = normalizeTicket(payload.sale || payload);
+    if (!norm) return null;
+
+    var ledger = readLedgerV163();
+    if (!ledger.sales.some(function (s) { return s && String(s.id || "") === norm.id; })) {
+      ledger.sales.unshift(norm);
+      ledger.sales = ledger.sales.slice(0, MAX_ITEMS);
+    }
+
+    if (!norm.is_test && !norm.cancelled) {
+      var hasPnl = ledger.pnl_entries.some(function (p) { return p && String(p.txId || "") === norm.id; });
+      if (!hasPnl) {
+        ledger.pnl_entries.unshift({
+          txId: norm.id,
+          date: norm.date,
+          revenue_ttc: norm.total_ttc,
+          revenue_ht: norm.total_ht,
+          vat_amount: norm.vat,
+          cogs: norm.cogs,
+          ts: norm.created_at
+        });
+        ledger.pnl_entries = ledger.pnl_entries.slice(0, MAX_ITEMS);
+      }
+    }
+
+    writeLedgerV163(ledger);
+    window.__CHEER_LEDGER_V163__ = ledger;
+    refreshViews();
+    return norm;
+  }
+
+  function getSnapshot() {
+    var ledger = readLedgerV163();
+    var validSales = ledger.sales.filter(function (s) { return s && !s.is_test && !s.cancelled; });
+    var caTtc = validSales.reduce(function (acc, s) { return acc + Number(s.total_ttc || 0); }, 0);
+    var caHt = validSales.reduce(function (acc, s) { return acc + Number(s.total_ht || 0); }, 0);
+    var vatTotal = validSales.reduce(function (acc, s) { return acc + Number(s.vat || 0); }, 0);
+    var tenantCount = 0;
+    try {
+      var store = safeParse(window.localStorage ? window.localStorage.getItem(TENANT_KEY) : null);
+      if (store && typeof store === "object") tenantCount = Object.keys(store).length;
+    } catch (_) {}
+
+    return {
+      ledgerKey: LEDGER_KEY,
+      salesCount: validSales.length,
+      totalSalesStored: ledger.sales.length,
+      caTtc: Number(caTtc.toFixed(2)),
+      caHt: Number(caHt.toFixed(2)),
+      vatTotal: Number(vatTotal.toFixed(2)),
+      stockMovementsCount: ledger.stock_movements.length,
+      productMovementsCount: ledger.product_movements.length,
+      tenantCount: tenantCount
+    };
+  }
+
+  window.CheerPosBridgeState = Object.freeze({
+    readLedger: readLedgerV163,
+    writeLedger: writeLedgerV163,
+    recordSale: recordSaleIntoBridge,
+    getSnapshot: getSnapshot,
+    syncNow: refreshViews
+  });
+
+  window.__CHEER_LEDGER_V163__ = readLedgerV163();
+
+  window.addEventListener("cheer:sale_validated", function (ev) {
+    var det = ev && ev.detail ? ev.detail : {};
+    recordSaleIntoBridge(det.sale || det);
+  }, { passive: true });
 })();
