@@ -327,7 +327,7 @@
       return { ok: false, error: result.reason };
     }
     const session = setActiveSession(result.user);
-    const nextRoute = resolveInitialRoute();
+    const nextRoute = "/POS";
     navigateRoute(nextRoute);
     return { ok: true, session: session, route: nextRoute };
   }
