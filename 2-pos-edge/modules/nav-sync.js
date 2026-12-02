@@ -5,6 +5,7 @@
   var BRAND_TITLE = "Cheer Tec écosystèmes";
   var DEBOUNCE_MS = 90;
   var lastNavMs = 0;
+  var syncingViews = false;
 
   var MENU_ROUTES = Object.freeze({
     "pos": "/POS",
@@ -56,8 +57,58 @@
     }
   }
 
+  function refreshLinkedModules(lowerRoute) {
+    if (syncingViews) return;
+    syncingViews = true;
+    try {
+      var fns = [];
+      if (lowerRoute.indexOf("/pos/pnl") === 0 || lowerRoute.indexOf("/pos/rapport") === 0) {
+        fns = ["updatePnL", "updateHistory"];
+      } else if (lowerRoute.indexOf("/pos/stock") === 0 || lowerRoute.indexOf("/pos/iot") === 0 || lowerRoute.indexOf("/pos/fournisseur") === 0) {
+        fns = ["updateStockView"];
+      } else if (lowerRoute.indexOf("/pos/ticket") === 0 || lowerRoute.indexOf("/pos/historique") === 0) {
+        fns = ["updateHistory"];
+      } else if (lowerRoute.indexOf("/pos/cout") === 0 || lowerRoute.indexOf("/pos/charge") === 0) {
+        fns = ["updateCostsView", "updatePnL"];
+      } else {
+        fns = ["updatePnL", "updateStockView", "updateHistory"];
+      }
+
+      for (var i = 0; i < fns.length; i += 1) {
+        var fn = window[fns[i]];
+        if (typeof fn === "function") {
+          try { fn(); } catch (_) {}
+        }
+      }
+    } finally {
+      syncingViews = false;
+    }
+  }
+
   function syncActiveViewPanels(routePath) {
-    try { var __s = window.__LEXWALLET_ACTIVE_SESSION__ || JSON.parse((window.localStorage && window.localStorage.getItem("lexwallet_session_v3")) || "null"); if (!__s || __s.authenticated !== true) { var __ids = ["view-caisse","view-pos-hub","view-holding","view-invoices","view-hr","view-pnl","view-costs","view-history","pos-subnav","cc-v164-module-stage","cc-v164-route-banner","caisse-point-zero-root"]; for (var __i = 0; __i < __ids.length; __i += 1) { var __e = document.getElementById(__ids[__i]); if (__e) { __e.classList.add("hidden"); __e.style.display = "none"; } } return; } } catch (_) { return; }
+    try {
+      var __s = window.__LEXWALLET_ACTIVE_SESSION__ ||
+        JSON.parse((window.localStorage && window.localStorage.getItem("lexwallet_session_v3")) || "null");
+      if (!__s || __s.authenticated !== true) {
+        var __ids = [
+          "view-caisse", "view-pos-hub", "view-holding", "view-invoices",
+          "view-hr", "view-pnl", "view-costs", "view-history",
+          "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner",
+          "caisse-point-zero-root"
+        ];
+        for (var __i = 0; __i < __ids.length; __i += 1) {
+          var __e = document.getElementById(__ids[__i]);
+          if (__e) {
+            __e.classList.add("hidden");
+            __e.style.display = "none";
+          }
+        }
+        return;
+      }
+    } catch (_) {
+      return;
+    }
+
     var cleanRoute = normalizePath(routePath);
     var lower = cleanRoute.toLowerCase();
     var isCaisse = lower === "/pos/caisse" || lower.indexOf("/pos/caisse/") === 0;
@@ -96,6 +147,8 @@
     ) {
       try { window.LexWalletModules.caisse.openCaisse(); } catch (_) {}
     }
+
+    refreshLinkedModules(lower);
   }
 
   function navigateToMenu(targetRoute) {
@@ -163,32 +216,31 @@
   }, true);
 
   window.addEventListener("hashchange", function () {
-    var cur = normalizePath(window.location.hash);
-    applyBrandTitle(cur);
-    syncActiveViewPanels(cur);
-  });
+    var current = normalizePath(window.location.hash || "/POS");
+    applyBrandTitle(current);
+    syncActiveViewPanels(current);
+  }, { passive: true });
+
+  window.addEventListener("cheer:sale_validated", function () {
+    var current = normalizePath(window.location.hash || "/POS");
+    refreshLinkedModules(current.toLowerCase());
+  }, { passive: true });
+
+  window.LexWalletModules = window.LexWalletModules || {};
+  window.LexWalletModules.navSync = {
+    sync: function () {
+      var current = normalizePath(window.location.hash || "/POS");
+      applyBrandTitle(current);
+      syncActiveViewPanels(current);
+    },
+    go: navigateToMenu
+  };
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () {
-      var cur = normalizePath(window.location.hash);
-      applyBrandTitle(cur);
-      syncActiveViewPanels(cur);
-    });
+      window.LexWalletModules.navSync.sync();
+    }, { once: true });
   } else {
-    var curNow = normalizePath(window.location.hash);
-    applyBrandTitle(curNow);
-    syncActiveViewPanels(curNow);
+    window.LexWalletModules.navSync.sync();
   }
-
-  window.LexWalletModules = window.LexWalletModules || {};
-  window.LexWalletModules.navSync = Object.freeze({
-    id: "nav-sync",
-    title: BRAND_TITLE,
-    navigate: navigateToMenu,
-    sync: function () {
-      var cur = normalizePath(window.location.hash);
-      applyBrandTitle(cur);
-      syncActiveViewPanels(cur);
-    }
-  });
 })();
