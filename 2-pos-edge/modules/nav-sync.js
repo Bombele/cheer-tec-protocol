@@ -69,9 +69,9 @@
     }
 
     var caisseRoot = document.getElementById("caisse-point-zero-root");
-    if (caisseRoot && isCaisse) {
-      caisseRoot.classList.remove("hidden");
-      caisseRoot.style.display = "block";
+    if (caisseRoot) {
+      caisseRoot.classList.toggle("hidden", !isCaisse);
+      caisseRoot.style.display = isCaisse ? "block" : "none";
     }
 
     var hubPanel = document.getElementById("pos-hub-panel");

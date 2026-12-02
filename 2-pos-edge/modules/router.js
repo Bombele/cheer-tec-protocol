@@ -72,6 +72,121 @@
       if (subnav) { subnav.classList.remove("hidden"); subnav.style.display = "flex"; }
     }
 
+    
+    function activatePosModuleRoute(rawRoute) {
+      try {
+        if (!isSessionAuthenticated()) {
+          hidePosScenesWhenLocked();
+          return;
+        }
+        var r = String(rawRoute || window.location.hash || "#/POS").toLowerCase();
+        var idx = r.indexOf("#");
+        if (idx !== -1) r = r.slice(idx + 1);
+        if (!r || r === "/") r = "/pos";
+        if (!r.startsWith("/")) r = "/" + r;
+
+        var viewMap = {
+          "/pos": "view-pos-hub",
+          "/pos/caisse": "view-caisse",
+          "/pos/rapport-pnl-z": "view-pnl",
+          "/pos/pnl": "view-pnl",
+          "/pos/couts-tresorerie": "view-costs",
+          "/pos/couts": "view-costs",
+          "/pos/factures-precompta": "view-invoices",
+          "/pos/factures": "view-invoices",
+          "/pos/rh-paie": "view-hr",
+          "/pos/rh": "view-hr",
+          "/pos/stocks-iot-scanners": "view-supply",
+          "/pos/stocks": "view-supply",
+          "/pos/fournisseurs-recettes": "view-suppliers",
+          "/pos/fournisseurs": "view-suppliers",
+          "/pos/historique-qr": "view-history",
+          "/pos/historique": "view-history",
+          "/pos/parametres-fiscaux": "view-fiscal",
+          "/pos/fiscalite": "view-fiscal",
+          "/pos/holding-kyc": "view-holding",
+          "/pos/holding": "view-holding"
+        };
+
+        var activeViewId = viewMap[r] || "view-pos-hub";
+        var allViews = [
+          "view-home",
+          "view-pos-hub",
+          "view-caisse",
+          "view-holding",
+          "view-invoices",
+          "view-hr",
+          "view-pnl",
+          "view-costs",
+          "view-history",
+          "view-supply",
+          "view-suppliers",
+          "view-fiscal"
+        ];
+
+        for (var i = 0; i < allViews.length; i += 1) {
+          var id = allViews[i];
+          var el = document.getElementById(id);
+          if (!el) continue;
+          if (id === activeViewId) {
+            el.classList.remove("hidden");
+            el.style.display = id === "view-pos-hub" ? "block" : "";
+          } else {
+            el.classList.add("hidden");
+            el.style.display = "none";
+          }
+        }
+
+        var subnav = document.getElementById("pos-subnav");
+        if (subnav) {
+          if (activeViewId === "view-pos-hub" || activeViewId === "view-caisse") {
+            subnav.classList.add("hidden");
+            subnav.style.display = "none";
+          } else {
+            subnav.classList.remove("hidden");
+            subnav.style.display = "flex";
+          }
+        }
+
+        var caisseRoot = document.getElementById("caisse-point-zero-root");
+        if (caisseRoot) {
+          if (activeViewId === "view-caisse") {
+            caisseRoot.classList.remove("hidden");
+            caisseRoot.style.display = "block";
+          } else {
+            caisseRoot.classList.add("hidden");
+            caisseRoot.style.display = "none";
+          }
+        }
+
+        if (activeViewId === "view-caisse") {
+          var vc = document.getElementById("view-caisse");
+          if (vc && !document.getElementById("cc-v164-caisse-back-hub")) {
+            var bar = document.createElement("div");
+            bar.id = "cc-v164-caisse-back-hub";
+            bar.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;font-family:monospace;font-size:12px;";
+            bar.innerHTML = "<span style=\"color:#34d399;font-weight:700;\">CAISSE PLEIN ÉCRAN • #/POS/caisse</span><button type=\"button\" id=\"cc-v164-caisse-back-btn\" style=\"padding:6px 12px;border-radius:8px;border:none;background:#0284c7;color:#fff;font-weight:700;cursor:pointer;\">← Retour Menu #/POS</button>";
+            vc.insertBefore(bar, vc.firstChild);
+            var backBtn = document.getElementById("cc-v164-caisse-back-btn");
+            if (backBtn) {
+              backBtn.addEventListener("click", function () {
+                if (typeof window.navigateRoute === "function") window.navigateRoute("/POS");
+                else { window.location.hash = "#/POS"; activatePosModuleRoute("/POS"); }
+              });
+            }
+          }
+        }
+
+        if (activeViewId === "view-pnl" && typeof window.updatePnL === "function") window.updatePnL();
+        else if (activeViewId === "view-costs" && typeof window.updateCostsView === "function") window.updateCostsView();
+        else if (activeViewId === "view-invoices" && typeof window.renderInvoicesView === "function") window.renderInvoicesView();
+        else if (activeViewId === "view-hr" && typeof window.renderHrPayrollAndBadges === "function") window.renderHrPayrollAndBadges();
+        else if (activeViewId === "view-history" && typeof window.updateHistory === "function") window.updateHistory();
+        else if (activeViewId === "view-supply" && typeof window.updateStockView === "function") window.updateStockView();
+        else if (activeViewId === "view-holding" && typeof window.renderHoldingConsole === "function") window.renderHoldingConsole();
+      } catch (_) {}
+    }
+
     function renderActiveModule(forceKey) {
     renderCounter += 1;
     if (renderCounter > MAX_RENDER_CALLS) {
@@ -83,7 +198,8 @@
       return;
     }
 
-    var key = forceKey || getActiveKeyFromHash();
+    activatePosModuleRoute(window.location.hash);
+      var key = forceKey || getActiveKeyFromHash();
       if (key === "hub") { showPosHubMenus(); }
     var meta = MODULES[key] || MODULES["hub"];
     var stage = ensureStage();
@@ -108,7 +224,7 @@
       backBtn.dataset.bound = "1";
       backBtn.addEventListener("click", function () {
         window.location.hash = "#/POS";
-        renderActiveModule("caisse");
+            activatePosModuleRoute("/POS");
       });
     }
 
