@@ -1,206 +1,128 @@
-(() => {
-  "use strict";
-
-  // Bornes strictes anti-surcharge RAM / anti-boucle
-  const MAX_OPS_ENTRIES = 200;
-  const OPS_DEBOUNCE_MS = 150;
-  const MAX_RENT_RATIO = 0.07;
-
-  const state = {
-    evalCount: 0,
-    debounceTimer: null,
-    costs: {
-      rentMonthly: 0,
-      rentRatio: 0,
-      rentCapExceeded: false,
-      fixedCharges: 0,
-      variableCosts: 0
-    },
-    payroll: {
-      wagesTotal: 0,
-      socialCharges: 0
-    },
-    invoices: [],
-    suppliers: {}
-  };
-
-  function safeNum(v, fallback = 0) {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : fallback;
-  }
-
-  function pushBounded(arr, item) {
-    arr.push(item);
-    if (arr.length > MAX_OPS_ENTRIES) {
-      arr.splice(0, arr.length - MAX_OPS_ENTRIES);
-    }
-  }
-
-  function recomputeOps() {
-    if (state.evalCount >= MAX_OPS_ENTRIES) return;
-    state.evalCount += 1;
-
-    const bridge = window.CheerPosBridgeState;
-    const snap = bridge && typeof bridge.getSnapshot === "function" ? bridge.getSnapshot() : null;
-    const grossSales = snap && snap.pnl ? safeNum(snap.pnl.grossSales, 0) : 0;
-
-    state.costs.rentRatio =
-      grossSales > 0 ? Number((state.costs.rentMonthly / grossSales).toFixed(4)) : 0;
-    state.costs.rentCapExceeded =
-      grossSales > 0 && state.costs.rentRatio > MAX_RENT_RATIO;
-
-    const totalOutflows =
-      state.costs.rentMonthly +
-      state.costs.fixedCharges +
-      state.costs.variableCosts +
-      state.payroll.wagesTotal +
-      state.payroll.socialCharges;
-
-    if (typeof document !== "undefined" && document.querySelectorAll) {
-      const bindMap = [
-        ["[data-bind='ops-rent'], #bridge-ops-rent", state.costs.rentMonthly.toFixed(2)],
-        [
-          "[data-bind='ops-rent-cap'], #bridge-ops-rent-cap",
-          state.costs.rentCapExceeded ? "ALERTE >7%" : "OK <=7%"
-        ],
-        ["[data-bind='ops-payroll'], #bridge-ops-payroll", (state.payroll.wagesTotal + state.payroll.socialCharges).toFixed(2)],
-        ["[data-bind='ops-invoices-count'], #bridge-ops-invoices", String(state.invoices.length)],
-        ["[data-bind='ops-suppliers-count'], #bridge-ops-suppliers", String(Object.keys(state.suppliers).length)],
-        ["[data-bind='ops-outflows'], #bridge-ops-outflows", totalOutflows.toFixed(2)]
-      ];
-
-      for (let b = 0; b < bindMap.length; b += 1) {
-        const [sel, txt] = bindMap[b];
-        const nodes = document.querySelectorAll(sel);
-        for (let i = 0; i < Math.min(nodes.length, 10); i += 1) {
-          if (nodes[i].textContent !== txt) {
-            nodes[i].textContent = txt;
-          }
-        }
-      }
-    }
-
-    if (typeof window.dispatchEvent === "function") {
-      window.dispatchEvent(
-        new CustomEvent("cheer:ops_ledger_updated", {
-          detail: {
-            costs: { ...state.costs },
-            payroll: { ...state.payroll },
-            invoicesCount: state.invoices.length,
-            suppliersCount: Object.keys(state.suppliers).length,
-            totalOutflows: Number(totalOutflows.toFixed(2))
-          }
-        })
-      );
-    }
-  }
-
-  function scheduleRecompute() {
-    if (state.evalCount >= MAX_OPS_ENTRIES) return;
-    if (state.debounceTimer !== null) {
-      clearTimeout(state.debounceTimer);
-    }
-    state.debounceTimer = setTimeout(() => {
-      state.debounceTimer = null;
-      recomputeOps();
-    }, OPS_DEBOUNCE_MS);
-  }
-
-  window.CheerOpsLedgerGuard = Object.freeze({
-    getState: () => ({
-      costs: { ...state.costs },
-      payroll: { ...state.payroll },
-      invoices: state.invoices.slice(-50),
-      suppliers: { ...state.suppliers },
-      evalCount: state.evalCount
-    }),
-    setCostsAndPayroll: (input = {}) => {
-      if (input.rentMonthly !== undefined) {
-        state.costs.rentMonthly = Math.max(0, safeNum(input.rentMonthly, state.costs.rentMonthly));
-      }
-      if (input.fixedCharges !== undefined) {
-        state.costs.fixedCharges = Math.max(0, safeNum(input.fixedCharges, state.costs.fixedCharges));
-      }
-      if (input.variableCosts !== undefined) {
-        state.costs.variableCosts = Math.max(0, safeNum(input.variableCosts, state.costs.variableCosts));
-      }
-      if (input.wagesTotal !== undefined) {
-        state.payroll.wagesTotal = Math.max(0, safeNum(input.wagesTotal, state.payroll.wagesTotal));
-      }
-      if (input.socialCharges !== undefined) {
-        state.payroll.socialCharges = Math.max(0, safeNum(input.socialCharges, state.payroll.socialCharges));
-      }
-      state.evalCount = 0;
-      recomputeOps();
-      return true;
-    },
-    recordInvoice: (inv = {}) => {
-      const amount = Math.max(0, safeNum(inv.amount, 0));
-      const supplier = String(inv.supplier || "Fournisseur POS").slice(0, 80);
-      const ref = String(inv.ref || `FAC-${Date.now()}`).slice(0, 40);
-
-      pushBounded(state.invoices, {
-        ref,
-        supplier,
-        amount,
-        recordedAt: new Date().toISOString()
-      });
-
-      const supKeys = Object.keys(state.suppliers);
-      if (supKeys.length < MAX_OPS_ENTRIES || state.suppliers[supplier]) {
-        const prev = safeNum(state.suppliers[supplier], 0);
-        state.suppliers[supplier] = Number((prev + amount).toFixed(2));
-      }
-
-      state.costs.variableCosts = Number((state.costs.variableCosts + amount).toFixed(2));
-      state.evalCount = 0;
-      recomputeOps();
-      return true;
-    },
-    recomputeNow: () => {
-      state.evalCount = 0;
-      recomputeOps();
-    }
-  });
-
-  window.addEventListener("cheer:bridge_updated", scheduleRecompute, { passive: true });
-  window.addEventListener("cheer:z_report_closed", scheduleRecompute, { passive: true });
-  window.addEventListener("cheer:holding_fiscal_updated", scheduleRecompute, { passive: true });
-
-  if (typeof document !== "undefined") {
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", recomputeOps, { once: true });
-    } else {
-      recomputeOps();
-    }
-  }
-})();
-
-/* Ledger v163 sync helper */
+/* Module alimente : 2-pos-edge/index.html, 2-pos-edge/modules/router.js et cheer_pos_ledger_v163 */
 (function () {
   var LEDGER_KEY = "cheer_pos_ledger_v163";
   var LEGACY_KEY = "cheer_pos_ledger_v159";
-  function readLedgerV163() {
-    var empty = { sales: [], stock_movements: [], ingredient_movements: [], pnl_entries: [] };
-    if (typeof window === "undefined" || !window.localStorage) return empty;
-    var raw = null;
-    try { raw = window.localStorage.getItem(LEDGER_KEY) || window.localStorage.getItem(LEGACY_KEY); } catch (_) { return empty; }
-    if (!raw) return empty;
+  var MAX_RECORDS = 250;
+  var sealing = false;
+
+  function safeParse(raw) {
+    if (!raw || typeof raw !== "string") return null;
     try {
-      var p = JSON.parse(raw);
-      if (!p || typeof p !== "object") return empty;
-      var movs = Array.isArray(p.ingredient_movements) ? p.ingredient_movements : (Array.isArray(p.stock_movements) ? p.stock_movements : []);
-      return {
-        sales: Array.isArray(p.sales) ? p.sales : [],
-        stock_movements: Array.isArray(p.stock_movements) ? p.stock_movements : movs,
-        ingredient_movements: movs,
-        pnl_entries: Array.isArray(p.pnl_entries) ? p.pnl_entries : []
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function finiteOrZero(val) {
+    var n = Number(val);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function sanitizeSales(arr) {
+    if (!Array.isArray(arr)) return [];
+    var seen = Object.create(null);
+    var out = [];
+    for (var i = 0; i < arr.length && out.length < MAX_RECORDS; i += 1) {
+      var item = arr[i];
+      if (!item || typeof item !== "object") continue;
+      var id = String(item.id || item.ticket_id || item.txId || "").trim();
+      if (!id || seen[id]) continue;
+      seen[id] = true;
+      var ttc = finiteOrZero(item.total_ttc !== undefined ? item.total_ttc : item.totalTtc);
+      var ht = finiteOrZero(item.total_ht !== undefined ? item.total_ht : (item.netHt !== undefined ? item.netHt : (ttc / 1.12)));
+      var vat = finiteOrZero(item.vat !== undefined ? item.vat : (item.vatAmount !== undefined ? item.vatAmount : Math.max(0, ttc - ht)));
+      var cogs = finiteOrZero(item.cogs !== undefined ? item.cogs : item.cogsTotal);
+      out.push(Object.assign({}, item, {
+        id: id,
+        ticket_id: id,
+        total_ht: Number(ht.toFixed(2)),
+        vat: Number(vat.toFixed(2)),
+        total_ttc: Number(ttc.toFixed(2)),
+        cogs: Number(cogs.toFixed(2)),
+        is_test: Boolean(item.is_test || item.isTest),
+        cancelled: Boolean(item.cancelled)
+      }));
+    }
+    return out;
+  }
+
+  function sanitizeMovements(arr) {
+    if (!Array.isArray(arr)) return [];
+    var seen = Object.create(null);
+    var out = [];
+    for (var i = 0; i < arr.length && out.length < MAX_RECORDS; i += 1) {
+      var m = arr[i];
+      if (!m || typeof m !== "object") continue;
+      var sku = String(m.sku || m.ingredient_sku || m.product_sku || "").trim();
+      var txId = String(m.txId || m.ticket_id || "").trim();
+      var delta = finiteOrZero(m.delta_qty);
+      if (!sku || delta === 0) continue;
+      var sig = txId + "|" + sku + "|" + String(m.name || "") + "|" + delta.toFixed(4);
+      if (seen[sig]) continue;
+      seen[sig] = true;
+      out.push(Object.assign({}, m, {
+        sku: sku,
+        delta_qty: Number(delta.toFixed(4))
+      }));
+    }
+    return out;
+  }
+
+  function sanitizePnl(arr) {
+    if (!Array.isArray(arr)) return [];
+    var seen = Object.create(null);
+    var out = [];
+    for (var i = 0; i < arr.length && out.length < MAX_RECORDS; i += 1) {
+      var p = arr[i];
+      if (!p || typeof p !== "object") continue;
+      var txId = String(p.txId || p.ticket_id || p.id || "").trim();
+      if (!txId || seen[txId]) continue;
+      seen[txId] = true;
+      out.push({
+        txId: txId,
+        date: String(p.date || new Date().toISOString().slice(0, 10)),
+        revenue_ttc: Number(finiteOrZero(p.revenue_ttc !== undefined ? p.revenue_ttc : p.total_ttc).toFixed(2)),
+        revenue_ht: Number(finiteOrZero(p.revenue_ht !== undefined ? p.revenue_ht : p.total_ht).toFixed(2)),
+        vat_amount: Number(finiteOrZero(p.vat_amount !== undefined ? p.vat_amount : p.vat).toFixed(2)),
+        cogs: Number(finiteOrZero(p.cogs).toFixed(2)),
+        ts: String(p.ts || p.created_at || new Date().toISOString())
+      });
+    }
+    return out;
+  }
+
+  function sealLedger() {
+    if (sealing) return null;
+    if (typeof window === "undefined" || !window.localStorage) return null;
+    sealing = true;
+    try {
+      var raw = safeParse(window.localStorage.getItem(LEDGER_KEY)) || safeParse(window.localStorage.getItem(LEGACY_KEY)) || {};
+      var sealed = {
+        sales: sanitizeSales(raw.sales),
+        stock_movements: sanitizeMovements(raw.stock_movements),
+        ingredient_movements: sanitizeMovements(raw.ingredient_movements),
+        product_movements: sanitizeMovements(raw.product_movements),
+        pnl_entries: sanitizePnl(raw.pnl_entries)
       };
-    } catch (_) { return empty; }
+      window.localStorage.setItem(LEDGER_KEY, JSON.stringify(sealed));
+      window.__CHEER_LEDGER_V163__ = sealed;
+      return sealed;
+    } catch (_) {
+      return null;
+    } finally {
+      sealing = false;
+    }
   }
-  if (typeof window !== "undefined") {
-    window.__CHEER_READ_LEDGER_V163__ = readLedgerV163;
-    window.addEventListener("cheer:sale_validated", function () { window.__CHEER_LEDGER_V163__ = readLedgerV163(); }, { passive: true });
-    window.addEventListener("cheer:bridge_updated", function () { window.__CHEER_LEDGER_V163__ = readLedgerV163(); }, { passive: true });
-  }
+
+  window.CheerOpsLedgerGuard = Object.freeze({
+    sealNow: sealLedger
+  });
+
+  sealLedger();
+
+  window.addEventListener("cheer:sale_validated", function () {
+    sealLedger();
+  }, { passive: true });
 })();
