@@ -237,19 +237,8 @@
   }
 
   function resolveInitialRoute() {
-    MEMORY_STATE.routeAttempts += 1;
-    if (MEMORY_STATE.routeAttempts > MAX_ROUTE_ATTEMPTS) {
-      MEMORY_STATE.routeAttempts = 0;
-      return "/login";
-    }
-
-    const active = getActiveSession();
-    if (!active.authenticated) {
-      return "/login";
-    }
-    if (active.role === "ADMIN_HOLDING") {
-      return "/POS/holding-kyc";
-    }
+    const sess = getActiveSession();
+    if (!sess || !sess.authenticated) return "/login";
     return "/POS";
   }
 
