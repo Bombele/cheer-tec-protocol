@@ -401,13 +401,67 @@
     try {
       if (typeof window.getActiveTenant === "function" && typeof window.tenantStore === "object" && window.tenantStore) {
         var t = window.getActiveTenant();
-        if (t && Array.isArray(t.transactions)) {
+        if (t) {
+          if (!Array.isArray(t.transactions)) { t.transactions = []; }
           var alreadyStored = t.transactions.some(function (tx) { return tx && tx.id === saleRecord.id; });
           if (!alreadyStored) {
-            var dayStr = String(saleRecord.timestamp || "").slice(0, 10) || (new Date().toISOString().slice(0, 10));
-            t.transactions.unshift({ id: saleRecord.id, date: dayStr, mode: saleRecord.saleMode === "emporter" ? "takeout" : "dine_in", totalTtc: Number(totals.totalTtc || 0), netHt: Number(totals.netHt || 0), vatAmount: Number(totals.vatAmount || 0), cogsTotal: Number(totals.cogsTotal || 0), items: (saleRecord.items || []).map(function (i) { return { sku: i.sku, name: i.name, qty: Number(i.qty || 1), unitTtc: Number(i.ttc || 0), rubric: i.cat || "plat" }; }) });
+            var tsIso = String(saleRecord.timestamp || new Date().toISOString());
+            var dayStr = tsIso.slice(0, 10);
+            var timeStr = tsIso.slice(11, 19) || "00:00:00";
+            var isTestTx = Boolean(saleRecord.is_test || saleRecord.isTest);
+            var netHtVal = Number(totals.netHt || 0);
+            var vatVal = Number(totals.vatAmount || 0);
+            var totalTtcVal = Number(totals.totalTtc || 0);
+            var cogsVal = isTestTx ? 0 : Number(totals.cogsTotal || 0);
+            var normalizedItems = (saleRecord.items || []).map(function (i) {
+              var qtyNum = Math.max(1, Number(i.qty || 1));
+              var ttcUnit = Number(i.ttc || i.unitTtc || 0);
+              var htUnit = Number(i.ht || (ttcUnit / 1.12));
+              var cogsUnit = Number(i.cogs || i.unit_cogs || 0);
+              return {
+                sku: i.sku,
+                name: i.name,
+                cat: i.cat || "plat",
+                rubric: i.cat || "plat",
+                qty: qtyNum,
+                ttc: ttcUnit,
+                unitTtc: ttcUnit,
+                price_ht: Number(htUnit.toFixed(4)),
+                unit_cogs: Number(cogsUnit.toFixed(4)),
+                cogs: Number(cogsUnit.toFixed(4)),
+                bom: Array.isArray(i.bom) ? i.bom.slice() : [],
+                recipe: (i.recipe && typeof i.recipe === "object") ? Object.assign({}, i.recipe) : {}
+              };
+            });
+            t.transactions.unshift({
+              id: saleRecord.id,
+              date: dayStr,
+              time: timeStr,
+              created_at: dayStr + " " + timeStr,
+              is_test: isTestTx,
+              cancelled: false,
+              sale_type: saleRecord.saleMode === "emporter" ? "emporter" : "sur_place",
+              mode: saleRecord.saleMode === "emporter" ? "takeout" : "dine_in",
+              quick_discount_pct: Number(totals.discountPct || 0),
+              voucher: null,
+              discount_ht: Number(totals.discountHt || 0),
+              total_ht: Number(netHtVal.toFixed(2)),
+              vat: Number(vatVal.toFixed(2)),
+              total_ttc: Number(totalTtcVal.toFixed(2)),
+              cogs: Number(cogsVal.toFixed(2)),
+              gross_margin: Number((netHtVal - cogsVal).toFixed(2)),
+              totalTtc: Number(totalTtcVal.toFixed(2)),
+              netHt: Number(netHtVal.toFixed(2)),
+              vatAmount: Number(vatVal.toFixed(2)),
+              cogsTotal: Number(cogsVal.toFixed(2)),
+              items: normalizedItems
+            });
             t.transactions = t.transactions.slice(0, 400);
-            if (typeof window.persistLocalOnly === "function") { try { window.persistLocalOnly(); } catch (_pErr) {} }
+            if (typeof window.queueAndSyncTenant === "function") {
+              try { window.queueAndSyncTenant(t); } catch (_qErr) {}
+            } else if (typeof window.persistLocalOnly === "function") {
+              try { window.persistLocalOnly(); } catch (_pErr) {}
+            }
           }
         }
       }
