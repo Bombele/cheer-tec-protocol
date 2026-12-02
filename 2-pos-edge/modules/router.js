@@ -16,20 +16,19 @@
   };
 
   function isSessionAuthenticated() {
-    try {
-      if (window.__LEXWALLET_ACTIVE_SESSION__ && window.__LEXWALLET_ACTIVE_SESSION__.authenticated === true) {
-        return true;
+      try {
+        if (typeof window.sessionState !== "undefined" && window.sessionState && window.sessionState.authenticated === true) return true;
+        if (window.__LEXWALLET_ACTIVE_SESSION__ && window.__LEXWALLET_ACTIVE_SESSION__.authenticated === true) return true;
+        var raw = window.localStorage && window.localStorage.getItem("lexwallet_session_v3");
+        if (!raw) return false;
+        var parsed = JSON.parse(raw);
+        return Boolean(parsed && parsed.authenticated === true);
+      } catch (_) {
+        return false;
       }
-      var raw = window.localStorage ? window.localStorage.getItem("lexwallet_session_v3") : null;
-      if (!raw) return false;
-      var parsed = JSON.parse(raw);
-      return Boolean(parsed && parsed.authenticated === true);
-    } catch (_) {
-      return false;
     }
-  }
 
-  function hidePosScenesWhenLocked() {
+    function hidePosScenesWhenLocked() {
     var ids = ["view-caisse", "view-pos-hub", "view-holding", "view-invoices", "view-hr", "view-pnl", "view-costs", "view-history", "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner", "caisse-point-zero-root"];
     for (var i = 0; i < ids.length; i += 1) {
       var el = document.getElementById(ids[i]);
@@ -64,7 +63,16 @@
     return stage;
   }
 
-  function renderActiveModule(forceKey) {
+  function showPosHubMenus() {
+      var hub = document.getElementById("view-pos-hub");
+      var subnav = document.getElementById("pos-subnav");
+      var home = document.getElementById("view-home");
+      if (home) { home.classList.add("hidden"); home.style.display = "none"; }
+      if (hub) { hub.classList.remove("hidden"); hub.style.display = "block"; }
+      if (subnav) { subnav.classList.remove("hidden"); subnav.style.display = "flex"; }
+    }
+
+    function renderActiveModule(forceKey) {
     renderCounter += 1;
     if (renderCounter > MAX_RENDER_CALLS) {
       return;
@@ -76,6 +84,7 @@
     }
 
     var key = forceKey || getActiveKeyFromHash();
+      if (key === "hub") { showPosHubMenus(); }
     var meta = MODULES[key] || MODULES["hub"];
     var stage = ensureStage();
     stage.classList.remove("hidden");
