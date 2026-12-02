@@ -1,71 +1,163 @@
-/* Module alimente : 2-pos-edge/modules/router.js et cheer_pos_ledger_v163 (mouvements stock par ingredient) */
+/* Module alimente : 2-pos-edge/modules/router.js, 2-pos-edge/index.html (updateStockView) et cheer_pos_ledger_v163 */
 (function () {
   var LEDGER_KEY = "cheer_pos_ledger_v163";
   var LEGACY_KEY = "cheer_pos_ledger_v159";
   var MAX_MOVS = 300;
-  function loadLedger() {
-    var base = { sales: [], stock_movements: [], ingredient_movements: [], pnl_entries: [] };
-    if (typeof window === "undefined" || !window.localStorage) return base;
-    var raw = window.localStorage.getItem(LEDGER_KEY) || window.localStorage.getItem(LEGACY_KEY);
-    if (!raw) return base;
+  var MAX_SALES = 200;
+
+  function safeParse(raw) {
+    if (!raw || typeof raw !== "string") return null;
     try {
-      var d = JSON.parse(raw);
-      if (!d || typeof d !== "object") return base;
-      return {
-        sales: Array.isArray(d.sales) ? d.sales : [],
-        stock_movements: Array.isArray(d.stock_movements) ? d.stock_movements : [],
-        ingredient_movements: Array.isArray(d.ingredient_movements) ? d.ingredient_movements : [],
-        pnl_entries: Array.isArray(d.pnl_entries) ? d.pnl_entries : []
-      };
-    } catch (_) { return base; }
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) {
+      return null;
+    }
   }
+
+  function loadLedger() {
+    var base = {
+      sales: [],
+      stock_movements: [],
+      ingredient_movements: [],
+      product_movements: [],
+      pnl_entries: []
+    };
+    if (typeof window === "undefined" || !window.localStorage) return base;
+    var parsed = null;
+    try {
+      parsed = safeParse(window.localStorage.getItem(LEDGER_KEY)) || safeParse(window.localStorage.getItem(LEGACY_KEY));
+    } catch (_) {
+      parsed = null;
+    }
+    if (!parsed) return base;
+    return {
+      sales: Array.isArray(parsed.sales) ? parsed.sales : [],
+      stock_movements: Array.isArray(parsed.stock_movements) ? parsed.stock_movements : [],
+      ingredient_movements: Array.isArray(parsed.ingredient_movements) ? parsed.ingredient_movements : [],
+      product_movements: Array.isArray(parsed.product_movements) ? parsed.product_movements : [],
+      pnl_entries: Array.isArray(parsed.pnl_entries) ? parsed.pnl_entries : []
+    };
+  }
+
   function saveLedger(l) {
     if (typeof window === "undefined" || !window.localStorage) return;
-    try { window.localStorage.setItem(LEDGER_KEY, JSON.stringify(l)); } catch (_) {}
+    try {
+      window.localStorage.setItem(LEDGER_KEY, JSON.stringify({
+        sales: Array.isArray(l.sales) ? l.sales.slice(0, MAX_SALES) : [],
+        stock_movements: Array.isArray(l.stock_movements) ? l.stock_movements.slice(0, MAX_MOVS) : [],
+        ingredient_movements: Array.isArray(l.ingredient_movements) ? l.ingredient_movements.slice(0, MAX_MOVS) : [],
+        product_movements: Array.isArray(l.product_movements) ? l.product_movements.slice(0, MAX_MOVS) : [],
+        pnl_entries: Array.isArray(l.pnl_entries) ? l.pnl_entries.slice(0, MAX_MOVS) : []
+      }));
+    } catch (_) {}
   }
-  window.addEventListener("cheer:sale_validated", function (ev) {
-    var det = ev && ev.detail ? ev.detail : {};
-    var sale = det.sale || det;
-    if (!sale || typeof sale !== "object") return;
-    var l = loadLedger();
-    var tid = sale.ticket_id || ("TKT-" + Date.now());
-    if (!l.sales.some(function (r) { return r && r.ticket_id === tid; })) {
-      l.sales.unshift(sale);
-      l.sales = l.sales.slice(0, 200);
-    }
+
+  function buildMovementsForSale(sale, ticketId) {
+    var ts = sale.created_at || sale.timestamp || new Date().toISOString();
     var items = Array.isArray(sale.items) ? sale.items : [];
-    var rows = [];
+    var ingRows = [];
+    var prodRows = [];
+
     for (var i = 0; i < items.length; i += 1) {
       var it = items[i] || {};
-      var qty = Number(it.qty || 1);
+      var qty = Math.max(1, Number(it.qty || 1));
+      var prodSku = String(it.sku || it.id || "ITEM").trim();
+      var prodName = String(it.name || prodSku).trim();
+      var cat = String(it.cat || it.rubric || "article").trim();
+
+      prodRows.push({
+        ts: ts,
+        txId: ticketId,
+        ticket_id: ticketId,
+        sku: prodSku,
+        product_sku: prodSku,
+        name: prodName,
+        cat: cat,
+        delta_qty: -qty,
+        sold_qty: qty
+      });
+
       var bom = Array.isArray(it.bom) ? it.bom : [];
       for (var j = 0; j < bom.length; j += 1) {
         var m = bom[j] || {};
         if (!m.sku) continue;
-        rows.push({
-          ts: sale.created_at || new Date().toISOString(),
-          ticket_id: tid,
-          product_sku: it.sku || "",
-          ingredient_sku: m.sku,
-          delta_qty: -(Number(m.qty || 0) * qty)
+        var consQty = Number(m.qty || 0) * qty;
+        ingRows.push({
+          ts: ts,
+          txId: ticketId,
+          ticket_id: ticketId,
+          sku: String(m.sku),
+          product_sku: prodSku,
+          product_name: prodName,
+          ingredient_sku: String(m.sku),
+          delta_qty: -consQty
         });
       }
     }
-    if (rows.length > 0) {
-      l.ingredient_movements = rows.concat(l.ingredient_movements).slice(0, MAX_MOVS);
-      l.stock_movements = rows.concat(l.stock_movements).slice(0, MAX_MOVS);
+
+    return { ingRows: ingRows, prodRows: prodRows };
+  }
+
+  window.addEventListener("cheer:sale_validated", function (ev) {
+    var det = ev && ev.detail ? ev.detail : {};
+    var sale = det.sale || det;
+    if (!sale || typeof sale !== "object") return;
+    if (Boolean(sale.is_test || sale.isTest)) return;
+
+    var tid = String(sale.id || sale.ticket_id || ("TKT-" + Date.now()));
+    var l = loadLedger();
+    var alreadyRecorded = l.sales.some(function (r) {
+      return r && String(r.id || r.ticket_id || "") === tid;
+    });
+
+    var normalizedSale = Object.assign({}, sale, { id: tid, ticket_id: tid });
+    if (!alreadyRecorded) {
+      l.sales.unshift(normalizedSale);
+      l.sales = l.sales.slice(0, MAX_SALES);
     }
+
+    var built = buildMovementsForSale(normalizedSale, tid);
+    if (built.ingRows.length > 0) {
+      l.ingredient_movements = built.ingRows.concat(l.ingredient_movements).slice(0, MAX_MOVS);
+      l.stock_movements = built.ingRows.concat(l.stock_movements).slice(0, MAX_MOVS);
+    }
+    if (built.prodRows.length > 0) {
+      l.product_movements = built.prodRows.concat(l.product_movements).slice(0, MAX_MOVS);
+    }
+
     saveLedger(l);
+    if (typeof window.updateStockView === "function") {
+      try { window.updateStockView(); } catch (_) {}
+    }
   });
+
   window.renderCheerStocksIngredientsModule = function (container, routeKey) {
     if (!container) return;
     var l = loadLedger();
-    var movs = l.ingredient_movements;
-    var html = movs.length
-      ? movs.slice(0, 15).map(function (m) {
-          return "<div style=\"padding:4px 0;border-bottom:1px solid rgba(148,163,184,0.2);\"><strong>" + String(m.ingredient_sku || "ING") + "</strong> • " + Number(m.delta_qty || 0).toFixed(3) + "</div>";
+    var ingMovs = l.ingredient_movements;
+    var prodMovs = l.product_movements;
+
+    var prodHtml = prodMovs.length
+      ? prodMovs.slice(0, 12).map(function (p) {
+          return "<div style=\"padding:4px 0;border-bottom:1px solid rgba(148,163,184,0.2);\"><strong>" +
+            String(p.name || p.product_sku || "ARTICLE") + "</strong> (" + String(p.cat || "vente") + ") • <strong>-" +
+            Number(p.sold_qty || Math.abs(Number(p.delta_qty || 0))).toFixed(0) + "</strong></div>";
+        }).join("")
+      : "<div style=\"opacity:0.75;\">Aucun article ou boisson déduit.</div>";
+
+    var ingHtml = ingMovs.length
+      ? ingMovs.slice(0, 12).map(function (m) {
+          return "<div style=\"padding:4px 0;border-bottom:1px solid rgba(148,163,184,0.2);\"><strong>" +
+            String(m.ingredient_sku || m.sku || "ING") + "</strong> • " + Number(m.delta_qty || 0).toFixed(3) + "</div>";
         }).join("")
       : "<div style=\"opacity:0.75;\">Aucun mouvement d'ingrédient.</div>";
-    container.innerHTML = "<div style=\"padding:12px;\"><div style=\"font-weight:700;margin-bottom:6px;\">Stocks & Ingrédients (" + String(routeKey || "stocks") + ")</div><div>Mouvements : <strong>" + movs.length + "</strong></div>" + html + "</div>";
+
+    container.innerHTML = "<div style=\"padding:12px;\">" +
+      "<div style=\"font-weight:700;margin-bottom:6px;\">Stocks, Boissons & Ingrédients (" + String(routeKey || "stocks") + ")</div>" +
+      "<div style=\"margin-bottom:8px;\">Articles/Boissons déduits : <strong>" + prodMovs.length + "</strong> • Mouvements ingrédients : <strong>" + ingMovs.length + "</strong></div>" +
+      "<div style=\"font-weight:600;margin-top:6px;margin-bottom:4px;\">Articles & Boissons vendus</div>" + prodHtml +
+      "<div style=\"font-weight:600;margin-top:10px;margin-bottom:4px;\">Ingrédients (BOM)</div>" + ingHtml +
+      "</div>";
   };
 })();
