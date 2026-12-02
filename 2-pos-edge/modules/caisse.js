@@ -433,7 +433,8 @@
                 recipe: (i.recipe && typeof i.recipe === "object") ? Object.assign({}, i.recipe) : {}
               };
             });
-            t.transactions.unshift({
+            var saleDate = String(saleRecord.date || saleRecord.timestamp || new Date().toISOString()).slice(0, 10);
+              t.transactions.unshift({
               id: saleRecord.id,
               date: dayStr,
               time: timeStr,
@@ -468,7 +469,7 @@
     } catch (_tenantErr) {}
     try {
       if (window.CheerBridgeStorageSync && typeof window.CheerBridgeStorageSync.syncNow === "function") { window.CheerBridgeStorageSync.syncNow(); }
-      if (window.CheerBridgeDomSync && typeof window.CheerBridgeDomSync.syncNow === "function") { window.CheerBridgeDomSync.syncNow(); }
+      if (window.CheerBridgeDomSync && typeof window.CheerBridgeDomSync.flushNow === "function") { window.CheerBridgeDomSync.flushNow(); } else if (window.CheerBridgeDomSync && typeof window.CheerBridgeDomSync.scheduleSync === "function") { window.CheerBridgeDomSync.scheduleSync(); }
       if (typeof window.updatePnL === "function") { window.updatePnL(); }
       if (typeof window.updateCostsView === "function") { window.updateCostsView(); }
       if (typeof window.updateStockView === "function") { window.updateStockView(); }
@@ -552,7 +553,8 @@
         id: ticketId,
         tenantId: TENANT_ID,
         admin: ADMIN_EMAIL,
-        timestamp: ts,
+        date: ts.slice(0, 10),
+          timestamp: ts,
         saleMode: state.saleMode,
         itemCount: totals.itemCount,
         discountPct: state.discountPct,
