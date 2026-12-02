@@ -521,7 +521,11 @@
       state.cart = [];
       state.discountPct = 0;
       state.voucher = null;
-      syncStateAndLegacyBadges("cheer:pos:ticket-validated", { ticket: saleRecord });
+      var __persistedTargets = ["Ledger local"];
+        if (window.CheerPosBridgeState && typeof window.CheerPosBridgeState.recordSale === "function") { __persistedTargets.push("Bridge OS"); }
+        if (typeof window.getActiveTenant === "function" && window.tenantStore) { __persistedTargets.push("Tenant Store"); }
+        state.lastPersistenceStatus = "ENREGISTRÉ (" + __persistedTargets.join(" + ") + ")";
+        syncStateAndLegacyBadges("cheer:pos:ticket-validated", { ticket: saleRecord });
       renderCaissePointZero();
     } finally {
       state.busy = false;
@@ -724,7 +728,7 @@
                 '<button type="button" id="pz-open-checkout-btn" ' + (state.cart.length === 0 ? "disabled" : "") + ' class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold cursor-pointer">Valider &amp; Payer</button>',
               '</div>',
               '<div class="flex items-center justify-between text-[11px] text-slate-400">',
-                '<span>Historique enregistré : ' + state.ledger.sales.length + ' ticket(s)</span>',
+                '<span>Historique enregistré : <strong>' + state.ledger.sales.length + '</strong> ticket(s) • ' + escapeHtml(state.lastPersistenceStatus || "Actif") + '</span>',
                 '<button type="button" id="pz-clear-btn" class="text-rose-400 hover:text-rose-300">Vider</button>',
               '</div>',
               '<div class="max-h-56 overflow-y-auto pr-1">' + linesHtml + '</div>',

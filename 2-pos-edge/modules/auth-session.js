@@ -319,7 +319,7 @@
         try { global.syncActiveView("/POS"); } catch (_e) {}
       }
       navigateRoute("/POS/caisse");
-      return { ok: true, session: session, route: "/POS/caisse" };
+      return { ok: true, session: session, route: "/POS" };
     }
 
     const result = verifyCredentials(emailVal, passVal);
