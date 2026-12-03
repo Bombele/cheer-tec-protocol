@@ -1,4 +1,4 @@
-/* Module alimente : 2-pos-edge/index.html, auth-session.js, nav-sync.js, routes-visibility.js, pnl-tickets.js et stocks-ingredients.js */
+/* Module alimente : 2-pos-edge/index.html, auth-session.js, nav-sync.js, routes-visibility.js, caisse.js, pnl-tickets.js et stocks-ingredients.js */
 (function () {
   "use strict";
 
@@ -61,7 +61,7 @@
       }
     } catch (_) {}
     try {
-      if (typeof sessionState !== "undefined" && sessionState && sessionState.authenticated === true) {
+      if (typeof window.sessionState !== "undefined" && window.sessionState && window.sessionState.authenticated === true) {
         return true;
       }
     } catch (_) {}
@@ -94,6 +94,19 @@
     return s;
   }
 
+  function setElHidden(id, hidden) {
+    if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
+    var el = document.getElementById(id);
+    if (!el) return;
+    if (hidden) {
+      if (el.classList && typeof el.classList.add === "function") el.classList.add("hidden");
+      if (el.style) el.style.display = "none";
+    } else {
+      if (el.classList && typeof el.classList.remove === "function") el.classList.remove("hidden");
+      if (el.style) el.style.display = "";
+    }
+  }
+
   function enforceUnauthenticatedHome() {
     lastRoute = "/";
     try {
@@ -107,20 +120,19 @@
       "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner",
       "caisse-point-zero-root"
     ];
-    if (typeof document !== "undefined" && typeof document.getElementById === "function") {
-      for (var i = 0; i < hiddenIds.length; i += 1) {
-        var el = document.getElementById(hiddenIds[i]);
-        if (el) {
-          if (el.classList) el.classList.add("hidden");
-          if (el.style) el.style.display = "none";
-        }
-      }
-      var homeEl = document.getElementById("view-home");
-      if (homeEl) {
-        if (homeEl.classList) homeEl.classList.remove("hidden");
-        if (homeEl.style) homeEl.style.display = "";
-      }
+    for (var i = 0; i < hiddenIds.length; i += 1) {
+      setElHidden(hiddenIds[i], true);
     }
+    setElHidden("view-home", false);
+  }
+
+  function applyAuthenticatedContainers(cleanRoute) {
+    setElHidden("view-home", true);
+    setElHidden("pos-subnav", false);
+    var isCaisse = cleanRoute === "/POS/caisse";
+    setElHidden("view-caisse", !isCaisse);
+    setElHidden("caisse-point-zero-root", !isCaisse);
+    setElHidden("view-pos-hub", isCaisse);
   }
 
   function renderRouteViews(routePath) {
@@ -136,6 +148,7 @@
         clean = "/POS";
       }
       lastRoute = clean;
+      applyAuthenticatedContainers(clean);
 
       if (window.CheerRoutesVisibility && typeof window.CheerRoutesVisibility.setActiveRoute === "function") {
         var slug = clean.replace(/^\/pos\/?/i, "") || "caisse";
@@ -152,6 +165,8 @@
         try { window.updateCostsView(); } catch (_) {}
       } else if (clean === "/POS/fiscalite-api" && typeof window.renderFiscalSummary === "function") {
         try { window.renderFiscalSummary(); } catch (_) {}
+      } else if (clean === "/POS/holding-kyc" && typeof window.renderHoldingConsole === "function") {
+        try { window.renderHoldingConsole(); } catch (_) {}
       }
     } finally {
       routingBusy = false;
