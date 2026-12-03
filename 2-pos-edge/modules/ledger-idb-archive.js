@@ -8,7 +8,9 @@
   var DB_VERSION = 1;
   var STORE_NAME = "ledger_snapshots";
   var MAX_MEM_ARCHIVES = 100;
+  var DEFAULT_KEEP_HOT = 250;
   var archiving = false;
+  var rotating = false;
   var memArchives = [];
 
   var root = typeof globalThis !== "undefined"
@@ -80,16 +82,31 @@
   }
 
   function readHotLedger() {
+    var storage = root && root.localStorage ? root.localStorage : null;
+    if (storage && typeof storage.getItem === "function") {
+      var direct = safeParse(storage.getItem(LEDGER_KEY));
+      if (direct && typeof direct === "object") {
+        if (!Array.isArray(direct.sales)) direct.sales = [];
+        return direct;
+      }
+    }
     try {
       if (root && root.CheerPosBridgeState && typeof root.CheerPosBridgeState.readLedger === "function") {
         return root.CheerPosBridgeState.readLedger();
       }
     } catch (_) {}
+    return { version: "v163", admin: HOLDING_ADMIN, sales: [] };
+  }
+
+  function writeHotLedger(ledgerObj) {
     var storage = root && root.localStorage ? root.localStorage : null;
-    if (!storage || typeof storage.getItem !== "function") {
-      return { version: "v163", admin: HOLDING_ADMIN, sales: [] };
+    if (!storage || typeof storage.setItem !== "function") return false;
+    try {
+      storage.setItem(LEDGER_KEY, JSON.stringify(ledgerObj));
+      return true;
+    } catch (_) {
+      return false;
     }
-    return safeParse(storage.getItem(LEDGER_KEY)) || { version: "v163", admin: HOLDING_ADMIN, sales: [] };
   }
 
   function recordMemArchive(entry) {
@@ -99,7 +116,7 @@
     }
   }
 
-  function archiveLedgerSnapshot(customLedger) {
+  function archiveLedgerSnapshot(customLedger, labelPrefix) {
     if (archiving) {
       return Promise.resolve({ ok: false, skipped: "archiving_in_progress", backend: "memory" });
     }
@@ -108,7 +125,8 @@
     var ledger = customLedger && typeof customLedger === "object" ? customLedger : readHotLedger();
     var sales = Array.isArray(ledger.sales) ? ledger.sales : [];
     var nowIso = new Date().toISOString();
-    var snapshotId = "SNAP-" + nowIso.replace(/[^0-9]/g, "").slice(0, 14) + "-" + String(sales.length);
+    var prefix = String(labelPrefix || "SNAP").replace(/[^A-Za-z0-9_-]/g, "") || "SNAP";
+    var snapshotId = prefix + "-" + nowIso.replace(/[^0-9]/g, "").slice(0, 14) + "-" + String(sales.length);
 
     var record = {
       id: snapshotId,
@@ -117,7 +135,7 @@
       integrity_seal: String(ledger.integrity_seal || ""),
       sha256_chain_head: String(ledger.sha256_chain_head || ""),
       sales_count: sales.length,
-      sales: sales.slice(0, 250),
+      sales: sales.slice(),
       archived_at: nowIso
     };
 
@@ -168,6 +186,65 @@
       });
     }).finally(function () {
       archiving = false;
+    });
+  }
+
+  function rotateHotLedger(keepCount) {
+    if (rotating) {
+      return Promise.resolve({ ok: false, rotated: false, reason: "rotation_in_progress" });
+    }
+    rotating = true;
+
+    var limit = Number.isFinite(Number(keepCount)) && Number(keepCount) >= 0
+      ? Math.floor(Number(keepCount))
+      : DEFAULT_KEEP_HOT;
+
+    var ledger = readHotLedger();
+    var sales = Array.isArray(ledger.sales) ? ledger.sales : [];
+    if (sales.length <= limit) {
+      rotating = false;
+      return Promise.resolve({
+        ok: true,
+        rotated: false,
+        keptCount: sales.length,
+        archivedCount: 0
+      });
+    }
+
+    var keptSales = sales.slice(0, limit);
+    var overflowSales = sales.slice(limit);
+    var overflowLedger = Object.assign({}, ledger, { sales: overflowSales });
+
+    return archiveLedgerSnapshot(overflowLedger, "ROT").then(function (snapRes) {
+      if (!snapRes || snapRes.ok !== true) {
+        return {
+          ok: false,
+          rotated: false,
+          reason: "archive_not_confirmed",
+          keptCount: sales.length,
+          archivedCount: 0
+        };
+      }
+
+      ledger.sales = keptSales;
+      ledger.admin = HOLDING_ADMIN;
+      ledger.updated_at = new Date().toISOString();
+      var persisted = writeHotLedger(ledger);
+
+      if (persisted && root && root.CheerOpsLedgerGuard && typeof root.CheerOpsLedgerGuard.sealNow === "function") {
+        try { root.CheerOpsLedgerGuard.sealNow(); } catch (_) {}
+      }
+
+      return {
+        ok: persisted,
+        rotated: persisted,
+        archiveId: snapRes.id,
+        backend: snapRes.backend,
+        keptCount: keptSales.length,
+        archivedCount: overflowSales.length
+      };
+    }).finally(function () {
+      rotating = false;
     });
   }
 
@@ -258,6 +335,7 @@
     dbName: DB_NAME,
     storeName: STORE_NAME,
     archiveSnapshot: archiveLedgerSnapshot,
+    rotateHotLedger: rotateHotLedger,
     listArchives: listArchives,
     getArchiveById: getArchiveById,
     getStats: getStats
