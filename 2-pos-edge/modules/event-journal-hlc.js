@@ -7,6 +7,7 @@
   var NODE_ID = "pos-edge-node-1";
   var MAX_EVENTS = 500;
   var appending = false;
+  var applyingDelta = false;
 
   var hlcState = {
     physicalMs: 0,
@@ -25,6 +26,13 @@
     } catch (_) {
       return null;
     }
+  }
+
+  function formatHlc(ms, counter, nodeId) {
+    var safeMs = Number.isFinite(Number(ms)) ? Number(ms) : 0;
+    var safeCnt = Number.isFinite(Number(counter)) ? Number(counter) : 0;
+    var safeNode = String(nodeId || NODE_ID);
+    return safeMs + ":" + String(safeCnt).padStart(4, "0") + ":" + safeNode;
   }
 
   function nextHlc(remoteClock) {
@@ -50,7 +58,7 @@
       physicalMs: hlcState.physicalMs,
       logicalCounter: hlcState.logicalCounter,
       nodeId: NODE_ID,
-      hlc: hlcState.physicalMs + ":" + String(hlcState.logicalCounter).padStart(4, "0") + ":" + NODE_ID
+      hlc: formatHlc(hlcState.physicalMs, hlcState.logicalCounter, NODE_ID)
     };
   }
 
@@ -144,6 +152,88 @@
     }
   }
 
+  function projectRemoteSale(payload) {
+    if (!payload || typeof payload !== "object") return false;
+    var saleId = String(payload.sale_id || payload.id || payload.ticket_id || "").trim();
+    if (!saleId) return false;
+    if (!root || !root.CheerPosBridgeState || typeof root.CheerPosBridgeState.recordSale !== "function") {
+      return false;
+    }
+    var saleObj = {
+      id: saleId,
+      date: payload.date || String(payload.timestamp || new Date().toISOString()).slice(0, 10),
+      timestamp: payload.timestamp || new Date().toISOString(),
+      total_ht: payload.total_ht,
+      vat: payload.vat,
+      total_ttc: payload.total_ttc !== undefined ? payload.total_ttc : (payload.totalTtc !== undefined ? payload.totalTtc : 0),
+      cogs: payload.cogs !== undefined ? payload.cogs : 0,
+      items: Array.isArray(payload.items) ? payload.items : []
+    };
+    return Boolean(root.CheerPosBridgeState.recordSale(saleObj, saleObj.items));
+  }
+
+  function applyRemoteDelta(deltaEvents) {
+    if (applyingDelta) {
+      return { ok: false, skipped: "delta_in_progress", appliedCount: 0, deduplicatedCount: 0 };
+    }
+    applyingDelta = true;
+    try {
+      var list = Array.isArray(deltaEvents) ? deltaEvents : [];
+      var appliedCount = 0;
+      var deduplicatedCount = 0;
+      var rejectedCount = 0;
+
+      for (var i = 0; i < list.length; i += 1) {
+        var ev = list[i];
+        if (!ev || typeof ev !== "object") {
+          rejectedCount += 1;
+          continue;
+        }
+        var evId = String(ev.event_id || "").trim();
+        var evType = String(ev.event_type || "DOMAIN_EVENT").trim();
+        if (!evId || !evType) {
+          rejectedCount += 1;
+          continue;
+        }
+
+        var remClock = ev.clock && typeof ev.clock === "object" ? ev.clock : null;
+        var res = appendEvent(evType, ev.payload, evId, remClock);
+        if (!res || !res.ok) {
+          rejectedCount += 1;
+          continue;
+        }
+        if (res.deduplicated) {
+          deduplicatedCount += 1;
+          continue;
+        }
+
+        appliedCount += 1;
+        if (evType === "SALE_CREATED") {
+          projectRemoteSale(ev.payload);
+        }
+      }
+
+      if (appliedCount > 0 && root) {
+        if (root.CheerOpsLedgerGuard && typeof root.CheerOpsLedgerGuard.sealNow === "function") {
+          try { root.CheerOpsLedgerGuard.sealNow(); } catch (_) {}
+        }
+        if (root.CheerPosBridgeState && typeof root.CheerPosBridgeState.syncAll === "function") {
+          try { root.CheerPosBridgeState.syncAll(); } catch (_) {}
+        }
+      }
+
+      return {
+        ok: true,
+        appliedCount: appliedCount,
+        deduplicatedCount: deduplicatedCount,
+        rejectedCount: rejectedCount,
+        headHlc: getHeadClock().hlc
+      };
+    } finally {
+      applyingDelta = false;
+    }
+  }
+
   function getEvents() {
     var ledger = readLedger();
     return Array.isArray(ledger.event_journal) ? ledger.event_journal.slice() : [];
@@ -154,7 +244,7 @@
       physicalMs: hlcState.physicalMs,
       logicalCounter: hlcState.logicalCounter,
       nodeId: NODE_ID,
-      hlc: hlcState.physicalMs + ":" + String(hlcState.logicalCounter).padStart(4, "0") + ":" + NODE_ID
+      hlc: formatHlc(hlcState.physicalMs, hlcState.logicalCounter, NODE_ID)
     };
   }
 
@@ -170,6 +260,7 @@
   var journalApi = Object.freeze({
     nodeId: NODE_ID,
     appendEvent: appendEvent,
+    applyRemoteDelta: applyRemoteDelta,
     getEvents: getEvents,
     getHeadClock: getHeadClock,
     exportDeltaSince: exportDeltaSince
