@@ -1,4 +1,4 @@
-/* Module alimente : 2-pos-edge/index.html (updatePnL, updateHistory), router.js et cheer_pos_ledger_v163 */
+/* Module alimente : 2-pos-edge/index.html (updatePnL, updateHistory), router.js, nav-sync.js et cheer_pos_ledger_v163 */
 (function () {
   "use strict";
 
@@ -33,16 +33,25 @@
   function normalizeSale(tx, seen) {
     if (!tx || typeof tx !== "object") return null;
     if (tx.is_test || tx.cancelled) return null;
-    var id = String(tx.id || tx.ticket_id || tx.txId || "").trim();
+    var id = String(tx.id || tx.ticket_id || tx.ticketId || tx.txId || "").trim();
     if (!id || (seen && seen[id])) return null;
     if (seen) seen[id] = true;
 
-    var ttc = round2(tx.total_ttc !== undefined ? tx.total_ttc : tx.totalTtc);
-    var htRaw = tx.total_ht !== undefined ? tx.total_ht : (tx.subtotal_ht !== undefined ? tx.subtotal_ht : tx.netHt);
+    var rawTtc = tx.total_ttc !== undefined
+      ? tx.total_ttc
+      : (tx.totalTtc !== undefined ? tx.totalTtc : tx.total);
+    var ttc = round2(rawTtc);
+    var htRaw = tx.total_ht !== undefined
+      ? tx.total_ht
+      : (tx.subtotal_ht !== undefined ? tx.subtotal_ht : tx.netHt);
     var ht = htRaw !== undefined ? round2(htRaw) : round2(ttc / 1.12);
-    var vatRaw = tx.vat !== undefined ? tx.vat : (tx.vat_amount !== undefined ? tx.vat_amount : tx.vatAmount);
+    var vatRaw = tx.vat !== undefined
+      ? tx.vat
+      : (tx.vat_amount !== undefined ? tx.vat_amount : (tx.vatAmount !== undefined ? tx.vatAmount : tx.tax));
     var vat = vatRaw !== undefined ? round2(vatRaw) : round2(Math.max(0, ttc - ht));
-    var cogsRaw = tx.cogs !== undefined ? tx.cogs : (tx.cogs_total !== undefined ? tx.cogs_total : tx.cogsTotal);
+    var cogsRaw = tx.cogs !== undefined
+      ? tx.cogs
+      : (tx.cogs_total !== undefined ? tx.cogs_total : tx.cogsTotal);
     var cogs = round2(cogsRaw);
     var tsStr = String(tx.timestamp || tx.created_at || new Date().toISOString());
 
@@ -101,12 +110,15 @@
       vat += toFinite(sales[i].vat);
       cogs += toFinite(sales[i].cogs);
     }
+    var cleanHt = round2(ht);
+    var cleanCogs = round2(cogs);
     return {
       ticketCount: sales.length,
       ca: round2(ca),
-      ht: round2(ht),
+      ht: cleanHt,
       vat: round2(vat),
-      cogs: round2(cogs),
+      cogs: cleanCogs,
+      grossMargin: round2(cleanHt - cleanCogs),
       sales: sales
     };
   }
@@ -135,8 +147,12 @@
 
   if (root) {
     root.CheerPnlTicketsModule = api;
+    root.LexWalletModules = root.LexWalletModules || {};
+    root.LexWalletModules.pnlTickets = api;
     if (typeof root.window === "object" && root.window) {
       root.window.CheerPnlTicketsModule = api;
+      root.window.LexWalletModules = root.window.LexWalletModules || {};
+      root.window.LexWalletModules.pnlTickets = api;
     }
     if (typeof root.addEventListener === "function") {
       root.addEventListener("cheer:sale_validated", function () {
