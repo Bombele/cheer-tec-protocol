@@ -7,6 +7,10 @@
   var MAX_SALES = 250;
   var syncingBridge = false;
 
+  var root = typeof globalThis !== "undefined"
+    ? globalThis
+    : (typeof window !== "undefined" ? window : this);
+
   function safeParse(raw) {
     if (!raw || typeof raw !== "string") return null;
     try {
@@ -31,6 +35,8 @@
       version: "v163",
       admin: "cbltec@proton.me",
       integrity_seal: "",
+      sha256_chain: [],
+      sha256_chain_head: "",
       sales: [],
       ingredient_movements: [],
       product_movements: [],
@@ -40,13 +46,16 @@
   }
 
   function readLedger() {
-    if (typeof window === "undefined" || !window.localStorage) return defaultLedger();
-    var parsed = safeParse(window.localStorage.getItem(LEDGER_KEY));
+    var storage = root && root.localStorage ? root.localStorage : null;
+    if (!storage || typeof storage.getItem !== "function") return defaultLedger();
+    var parsed = safeParse(storage.getItem(LEDGER_KEY));
     if (!parsed) return defaultLedger();
     return {
       version: String(parsed.version || "v163"),
       admin: String(parsed.admin || "cbltec@proton.me"),
       integrity_seal: String(parsed.integrity_seal || ""),
+      sha256_chain: Array.isArray(parsed.sha256_chain) ? parsed.sha256_chain.slice(0, MAX_SALES) : [],
+      sha256_chain_head: String(parsed.sha256_chain_head || ""),
       sales: Array.isArray(parsed.sales) ? parsed.sales.slice(0, MAX_SALES) : [],
       ingredient_movements: Array.isArray(parsed.ingredient_movements) ? parsed.ingredient_movements.slice(0, MAX_SALES) : [],
       product_movements: Array.isArray(parsed.product_movements) ? parsed.product_movements.slice(0, MAX_SALES) : [],
@@ -56,12 +65,15 @@
   }
 
   function writeLedger(ledgerObj) {
-    if (typeof window === "undefined" || !window.localStorage) return false;
+    var storage = root && root.localStorage ? root.localStorage : null;
+    if (!storage || typeof storage.setItem !== "function") return false;
     var src = ledgerObj && typeof ledgerObj === "object" ? ledgerObj : {};
     var clean = {
       version: "v163",
       admin: String(src.admin || "cbltec@proton.me"),
       integrity_seal: String(src.integrity_seal || ""),
+      sha256_chain: Array.isArray(src.sha256_chain) ? src.sha256_chain.slice(0, MAX_SALES) : [],
+      sha256_chain_head: String(src.sha256_chain_head || ""),
       sales: Array.isArray(src.sales) ? src.sales.slice(0, MAX_SALES) : [],
       ingredient_movements: Array.isArray(src.ingredient_movements) ? src.ingredient_movements.slice(0, MAX_SALES) : [],
       product_movements: Array.isArray(src.product_movements) ? src.product_movements.slice(0, MAX_SALES) : [],
@@ -69,7 +81,7 @@
       updated_at: new Date().toISOString()
     };
     try {
-      window.localStorage.setItem(LEDGER_KEY, JSON.stringify(clean));
+      storage.setItem(LEDGER_KEY, JSON.stringify(clean));
       return true;
     } catch (_) {
       return false;
@@ -107,28 +119,28 @@
   }
 
   function syncViews() {
-    if (syncingBridge || typeof window === "undefined") return;
+    if (syncingBridge || typeof root === "undefined") return;
     syncingBridge = true;
     try {
       var fns = ["updatePnL", "updateStockView", "updateHistory", "updateCostsView"];
       for (var i = 0; i < fns.length; i += 1) {
-        var fn = window[fns[i]];
+        var fn = root[fns[i]];
         if (typeof fn === "function") {
           try { fn(); } catch (_) {}
         }
       }
-      if (window.CheerPnlTicketsModule && typeof window.CheerPnlTicketsModule.refreshNow === "function") {
-        try { window.CheerPnlTicketsModule.refreshNow(); } catch (_) {}
+      if (root.CheerPnlTicketsModule && typeof root.CheerPnlTicketsModule.refreshNow === "function") {
+        try { root.CheerPnlTicketsModule.refreshNow(); } catch (_) {}
       }
-      if (window.CheerStocksIngredientsModule && typeof window.CheerStocksIngredientsModule.refreshNow === "function") {
-        try { window.CheerStocksIngredientsModule.refreshNow(); } catch (_) {}
+      if (root.CheerStocksIngredientsModule && typeof root.CheerStocksIngredientsModule.refreshNow === "function") {
+        try { root.CheerStocksIngredientsModule.refreshNow(); } catch (_) {}
       }
     } finally {
       syncingBridge = false;
     }
   }
 
-  window.CheerPosBridgeState = Object.freeze({
+  var bridgeApi = Object.freeze({
     ledgerKey: LEDGER_KEY,
     tenantKey: TENANT_KEY,
     readLedger: readLedger,
@@ -137,11 +149,19 @@
     syncAll: syncViews
   });
 
-  window.addEventListener("cheer:sale_validated", function (ev) {
-    var detail = ev && ev.detail ? ev.detail : {};
-    if (detail.sale) {
-      recordSale(detail.sale, detail.items);
+  if (root) {
+    root.CheerPosBridgeState = bridgeApi;
+    if (typeof root.window === "object" && root.window) {
+      root.window.CheerPosBridgeState = bridgeApi;
     }
-    syncViews();
-  }, { passive: true });
+    if (typeof root.addEventListener === "function") {
+      root.addEventListener("cheer:sale_validated", function (ev) {
+        var detail = ev && ev.detail ? ev.detail : {};
+        if (detail.sale) {
+          recordSale(detail.sale, detail.items);
+        }
+        syncViews();
+      }, { passive: true });
+    }
+  }
 })();
