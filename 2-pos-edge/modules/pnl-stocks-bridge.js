@@ -5,6 +5,7 @@
   var LEDGER_KEY = "cheer_pos_ledger_v163";
   var TENANT_KEY = "lexwallet_tenant_store_v4";
   var MAX_SALES = 250;
+  var MAX_EVENTS = 500;
   var syncingBridge = false;
 
   var root = typeof globalThis !== "undefined"
@@ -37,6 +38,8 @@
       integrity_seal: "",
       sha256_chain: [],
       sha256_chain_head: "",
+      event_journal: [],
+      hlc_head: "",
       sales: [],
       ingredient_movements: [],
       product_movements: [],
@@ -50,12 +53,18 @@
     if (!storage || typeof storage.getItem !== "function") return defaultLedger();
     var parsed = safeParse(storage.getItem(LEDGER_KEY));
     if (!parsed) return defaultLedger();
+    var evList = Array.isArray(parsed.event_journal) ? parsed.event_journal : [];
+    if (evList.length > MAX_EVENTS) {
+      evList = evList.slice(evList.length - MAX_EVENTS);
+    }
     return {
       version: String(parsed.version || "v163"),
       admin: String(parsed.admin || "cbltec@proton.me"),
       integrity_seal: String(parsed.integrity_seal || ""),
       sha256_chain: Array.isArray(parsed.sha256_chain) ? parsed.sha256_chain.slice(0, MAX_SALES) : [],
       sha256_chain_head: String(parsed.sha256_chain_head || ""),
+      event_journal: evList,
+      hlc_head: String(parsed.hlc_head || ""),
       sales: Array.isArray(parsed.sales) ? parsed.sales.slice(0, MAX_SALES) : [],
       ingredient_movements: Array.isArray(parsed.ingredient_movements) ? parsed.ingredient_movements.slice(0, MAX_SALES) : [],
       product_movements: Array.isArray(parsed.product_movements) ? parsed.product_movements.slice(0, MAX_SALES) : [],
@@ -67,13 +76,22 @@
   function writeLedger(ledgerObj) {
     var storage = root && root.localStorage ? root.localStorage : null;
     if (!storage || typeof storage.setItem !== "function") return false;
+    var existing = typeof storage.getItem === "function" ? safeParse(storage.getItem(LEDGER_KEY)) : null;
     var src = ledgerObj && typeof ledgerObj === "object" ? ledgerObj : {};
+    var rawEvents = Array.isArray(src.event_journal)
+      ? src.event_journal
+      : (Array.isArray(existing && existing.event_journal) ? existing.event_journal : []);
+    if (rawEvents.length > MAX_EVENTS) {
+      rawEvents = rawEvents.slice(rawEvents.length - MAX_EVENTS);
+    }
     var clean = {
       version: "v163",
-      admin: String(src.admin || "cbltec@proton.me"),
+      admin: String(src.admin || (existing && existing.admin) || "cbltec@proton.me"),
       integrity_seal: String(src.integrity_seal || ""),
       sha256_chain: Array.isArray(src.sha256_chain) ? src.sha256_chain.slice(0, MAX_SALES) : [],
       sha256_chain_head: String(src.sha256_chain_head || ""),
+      event_journal: rawEvents,
+      hlc_head: String(src.hlc_head || (existing && existing.hlc_head) || ""),
       sales: Array.isArray(src.sales) ? src.sales.slice(0, MAX_SALES) : [],
       ingredient_movements: Array.isArray(src.ingredient_movements) ? src.ingredient_movements.slice(0, MAX_SALES) : [],
       product_movements: Array.isArray(src.product_movements) ? src.product_movements.slice(0, MAX_SALES) : [],
