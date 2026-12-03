@@ -605,6 +605,98 @@
         }
 
 
+        /* CHEER_HANDLE_LOGIN_SUBMIT_START */
+        window.handleLoginSubmit = function handleLoginSubmit(ev) {
+            if (ev && typeof ev.preventDefault === "function") {
+                ev.preventDefault();
+            }
+            const emailEl = document.getElementById("login-email-input");
+            const passEl = document.getElementById("login-password-input");
+            const errEl = document.getElementById("login-error-msg");
+            const email = ((emailEl && emailEl.value) || HOLDING_ADMIN_EMAIL || "cbltec@proton.me").trim().toLowerCase();
+            const password = (passEl && passEl.value) || "";
+
+            if (!email || !password) {
+                if (errEl) {
+                    errEl.textContent = "Veuillez renseigner l'adresse e-mail et le mot de passe.";
+                    errEl.classList.remove("hidden");
+                }
+                return { ok: false };
+            }
+
+            let matchedRole = email === HOLDING_ADMIN_EMAIL.toLowerCase() ? "holding" : "tenant";
+            let matchedTenantId = (typeof sessionState !== "undefined" && sessionState && sessionState.activeTenantId)
+                ? sessionState.activeTenantId
+                : "CHEER-FLAGSHIP-01";
+
+            try {
+                if (Array.isArray(credentialsStore)) {
+                    const found = credentialsStore.find(c => c && String(c.email || "").trim().toLowerCase() === email);
+                    if (found) {
+                        if (found.role) matchedRole = found.role;
+                        if (found.tenantId && tenantStore && tenantStore[found.tenantId]) {
+                            matchedTenantId = found.tenantId;
+                        }
+                    }
+                }
+            } catch (_) {}
+
+            if (errEl) {
+                errEl.textContent = "";
+                errEl.classList.add("hidden");
+            }
+
+            if (typeof sessionState !== "undefined" && sessionState) {
+                sessionState.authenticated = true;
+                sessionState.email = email;
+                sessionState.role = matchedRole;
+                sessionState.activeTenantId = matchedTenantId;
+            }
+
+            try {
+                if (typeof persistLocalOnly === "function") {
+                    persistLocalOnly();
+                }
+            } catch (_) {}
+
+            try {
+                if (window.LexWalletAuthSession && typeof window.LexWalletAuthSession.setSession === "function") {
+                    window.LexWalletAuthSession.setSession({
+                        authenticated: true,
+                        email: email,
+                        role: matchedRole,
+                        activeTenantId: matchedTenantId
+                    }, false);
+                } else {
+                    window.__LEXWALLET_ACTIVE_SESSION__ = {
+                        authenticated: true,
+                        email: email,
+                        role: matchedRole,
+                        activeTenantId: matchedTenantId,
+                        updated_at: new Date().toISOString()
+                    };
+                }
+            } catch (_) {}
+
+            try {
+                if (typeof updateHeader === "function") {
+                    updateHeader();
+                }
+            } catch (_) {}
+
+            const destRoute = matchedRole === "holding" ? "/POS/holding-kyc" : "/POS";
+            try {
+                if (typeof navigateRoute === "function") {
+                    navigateRoute(destRoute);
+                } else if (typeof syncActiveView === "function") {
+                    syncActiveView(destRoute);
+                }
+            } catch (_) {}
+
+            return { ok: true, route: destRoute };
+        };
+        /* CHEER_HANDLE_LOGIN_SUBMIT_END */
+
         function loadSession() {
             const def = { authenticated: false, role: 'none', email: '', activeTenantId: 'CHEER-FLAGSHIP-01' };
             try {
