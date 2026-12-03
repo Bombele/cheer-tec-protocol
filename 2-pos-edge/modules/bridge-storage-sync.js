@@ -4,7 +4,9 @@
 
   var LEDGER_KEY = "cheer_pos_ledger_v163";
   var TENANT_STORE_KEY = "lexwallet_tenant_store_v4";
+  var HOLDING_ADMIN = "cbltec@proton.me";
   var MAX_ITEMS = 250;
+  var MAX_EVENTS = 500;
   var DEBOUNCE_MS = 100;
   var syncingStorage = false;
   var syncTimer = null;
@@ -38,10 +40,27 @@
     return out;
   }
 
-  function normalizeLedger(rawObj) {
+  function normalizeLedger(rawObj, fallbackExisting) {
     var src = rawObj && typeof rawObj === "object" ? rawObj : {};
+    var prev = fallbackExisting && typeof fallbackExisting === "object" ? fallbackExisting : {};
+    var evList = Array.isArray(src.event_journal)
+      ? src.event_journal
+      : (Array.isArray(prev.event_journal) ? prev.event_journal : []);
+    if (evList.length > MAX_EVENTS) {
+      evList = evList.slice(evList.length - MAX_EVENTS);
+    }
+    var chainList = Array.isArray(src.sha256_chain)
+      ? src.sha256_chain.slice(0, MAX_ITEMS)
+      : (Array.isArray(prev.sha256_chain) ? prev.sha256_chain.slice(0, MAX_ITEMS) : []);
+
     return {
       version: "v163",
+      admin: String(src.admin || prev.admin || HOLDING_ADMIN),
+      integrity_seal: String(src.integrity_seal || prev.integrity_seal || ""),
+      sha256_chain: chainList,
+      sha256_chain_head: String(src.sha256_chain_head || prev.sha256_chain_head || ""),
+      event_journal: evList,
+      hlc_head: String(src.hlc_head || prev.hlc_head || ""),
       sales: dedupById(src.sales, MAX_ITEMS),
       ingredient_movements: Array.isArray(src.ingredient_movements) ? src.ingredient_movements.slice(0, MAX_ITEMS) : [],
       product_movements: Array.isArray(src.product_movements) ? src.product_movements.slice(0, MAX_ITEMS) : [],
@@ -54,11 +73,12 @@
     if (syncingStorage || typeof window === "undefined" || !window.localStorage) return null;
     syncingStorage = true;
     try {
+      var rawExisting = safeParse(window.localStorage.getItem(LEDGER_KEY));
       var ledger = null;
       if (window.CheerPosBridgeState && typeof window.CheerPosBridgeState.readLedger === "function") {
-        ledger = normalizeLedger(window.CheerPosBridgeState.readLedger());
+        ledger = normalizeLedger(window.CheerPosBridgeState.readLedger(), rawExisting);
       } else {
-        ledger = normalizeLedger(safeParse(window.localStorage.getItem(LEDGER_KEY)));
+        ledger = normalizeLedger(rawExisting, rawExisting);
       }
 
       if (window.CheerPosBridgeState && typeof window.CheerPosBridgeState.writeLedger === "function") {
