@@ -2,12 +2,13 @@
 (function () {
   "use strict";
 
+  var SESSION_KEY = "lexwallet_session_v3";
   var routingBusy = false;
-  var lastRoute = "/POS";
+  var lastRoute = "/";
 
   var ROUTE_ALIASES = Object.freeze({
-    "": "/POS",
-    "/": "/POS",
+    "": "/",
+    "/": "/",
     "/pos": "/POS",
     "/pos/hub": "/POS",
     "/pos/caisse": "/POS/caisse",
@@ -37,16 +38,52 @@
     "/pos/holding-kyc": "/POS/holding-kyc"
   });
 
+  function safeParse(raw) {
+    if (!raw || typeof raw !== "string") return null;
+    try {
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isAuthenticatedSession() {
+    if (typeof window === "undefined") return false;
+    try {
+      if (window.LexWalletAuthSession && typeof window.LexWalletAuthSession.isAuthenticated === "function") {
+        if (window.LexWalletAuthSession.isAuthenticated() === true) return true;
+      }
+    } catch (_) {}
+    try {
+      if (window.__LEXWALLET_ACTIVE_SESSION__ && window.__LEXWALLET_ACTIVE_SESSION__.authenticated === true) {
+        return true;
+      }
+    } catch (_) {}
+    try {
+      if (typeof sessionState !== "undefined" && sessionState && sessionState.authenticated === true) {
+        return true;
+      }
+    } catch (_) {}
+    try {
+      if (window.localStorage && typeof window.localStorage.getItem === "function") {
+        var stored = safeParse(window.localStorage.getItem(SESSION_KEY));
+        if (stored && stored.authenticated === true) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   function normalizeRoute(rawPath) {
     var s = String(rawPath || "").trim();
-    if (!s || s === "#" || s === "#/") return "/POS";
+    if (!s || s === "#" || s === "#/" || s === "/") return "/";
     if (s.indexOf("#") === 0) s = s.slice(1);
     if (s.indexOf("http://") === 0 || s.indexOf("https://") === 0) {
       var hashIdx = s.indexOf("#");
-      s = hashIdx !== -1 ? s.slice(hashIdx + 1) : "/POS";
+      s = hashIdx !== -1 ? s.slice(hashIdx + 1) : "/";
     }
     s = s.split("?")[0].trim().toLowerCase();
-    if (!s) return "/POS";
+    if (!s || s === "/") return "/";
     if (s.charAt(0) !== "/") s = "/" + s;
     if (s.length > 1 && s.charAt(s.length - 1) === "/") s = s.slice(0, -1);
     if (ROUTE_ALIASES[s]) return ROUTE_ALIASES[s];
@@ -57,11 +94,47 @@
     return s;
   }
 
+  function enforceUnauthenticatedHome() {
+    lastRoute = "/";
+    try {
+      if (window.location && window.location.hash !== "#/") {
+        window.location.hash = "#/";
+      }
+    } catch (_) {}
+    var hiddenIds = [
+      "view-caisse", "view-pos-hub", "view-holding", "view-invoices",
+      "view-hr", "view-pnl", "view-costs", "view-history",
+      "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner",
+      "caisse-point-zero-root"
+    ];
+    if (typeof document !== "undefined" && typeof document.getElementById === "function") {
+      for (var i = 0; i < hiddenIds.length; i += 1) {
+        var el = document.getElementById(hiddenIds[i]);
+        if (el) {
+          if (el.classList) el.classList.add("hidden");
+          if (el.style) el.style.display = "none";
+        }
+      }
+      var homeEl = document.getElementById("view-home");
+      if (homeEl) {
+        if (homeEl.classList) homeEl.classList.remove("hidden");
+        if (homeEl.style) homeEl.style.display = "";
+      }
+    }
+  }
+
   function renderRouteViews(routePath) {
     if (routingBusy || typeof window === "undefined") return;
     routingBusy = true;
     try {
       var clean = normalizeRoute(routePath);
+      if (!isAuthenticatedSession()) {
+        enforceUnauthenticatedHome();
+        return;
+      }
+      if (clean === "/") {
+        clean = "/POS";
+      }
       lastRoute = clean;
 
       if (window.CheerRoutesVisibility && typeof window.CheerRoutesVisibility.setActiveRoute === "function") {
@@ -86,8 +159,15 @@
   }
 
   function navigateRoute(targetPath) {
-    if (typeof window === "undefined") return "/POS";
+    if (typeof window === "undefined") return "/";
     var clean = normalizeRoute(targetPath);
+    if (!isAuthenticatedSession()) {
+      enforceUnauthenticatedHome();
+      return "/";
+    }
+    if (clean === "/") {
+      clean = "/POS";
+    }
     var desiredHash = "#" + clean;
     try {
       if (window.location && window.location.hash !== desiredHash) {
@@ -109,7 +189,12 @@
 
   if (typeof window !== "undefined") {
     window.addEventListener("hashchange", function () {
-      renderRouteViews((window.location && window.location.hash) || "/POS");
+      var rawHash = (window.location && window.location.hash) || "/";
+      if (!isAuthenticatedSession()) {
+        enforceUnauthenticatedHome();
+        return;
+      }
+      renderRouteViews(rawHash);
     }, { passive: true });
   }
 })();
