@@ -3,8 +3,10 @@
   "use strict";
 
   var BRAND_TITLE = "Cheer Tec écosystèmes";
-  var DEBOUNCE_MS = 90;
+  var SESSION_KEY = "lexwallet_session_v3";
+  var DEBOUNCE_MS = 40;
   var lastNavMs = 0;
+  var lastNavTarget = "";
   var syncingViews = false;
 
   var MENU_ROUTES = Object.freeze({
@@ -25,6 +27,42 @@
     "holding & kyc": "/POS/holding-kyc"
   });
 
+  function safeParse(raw) {
+    if (!raw || typeof raw !== "string") return null;
+    try {
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function hasActiveSession() {
+    if (typeof window === "undefined") return false;
+    try {
+      if (window.LexWalletAuthSession && typeof window.LexWalletAuthSession.isAuthenticated === "function") {
+        if (window.LexWalletAuthSession.isAuthenticated() === true) return true;
+      }
+    } catch (_) {}
+    try {
+      if (window.__LEXWALLET_ACTIVE_SESSION__ && window.__LEXWALLET_ACTIVE_SESSION__.authenticated === true) {
+        return true;
+      }
+    } catch (_) {}
+    try {
+      if (typeof window.sessionState !== "undefined" && window.sessionState && window.sessionState.authenticated === true) {
+        return true;
+      }
+    } catch (_) {}
+    try {
+      if (window.localStorage && typeof window.localStorage.getItem === "function") {
+        var stored = safeParse(window.localStorage.getItem(SESSION_KEY));
+        if (stored && stored.authenticated === true) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   function normalizePath(raw) {
     var s = String(raw || "").trim();
     if (!s || s === "#" || s === "#/" || s === "/") return "/POS";
@@ -38,7 +76,7 @@
   }
 
   function applyBrandTitle(routePath) {
-    var cleanRoute = normalizePath(routePath);
+    var cleanRoute = hasActiveSession() ? normalizePath(routePath) : "/";
     if (document.title !== BRAND_TITLE) {
       document.title = BRAND_TITLE;
     }
@@ -58,7 +96,7 @@
   }
 
   function refreshLinkedModules(lowerRoute) {
-    if (syncingViews) return;
+    if (!hasActiveSession() || syncingViews) return;
     syncingViews = true;
     try {
       var fns = [];
@@ -86,32 +124,37 @@
   }
 
   function syncActiveViewPanels(routePath) {
-    try {
-      var __s = window.__LEXWALLET_ACTIVE_SESSION__ ||
-        JSON.parse((window.localStorage && window.localStorage.getItem("lexwallet_session_v3")) || "null");
-      if (!__s || __s.authenticated !== true) {
-        var __ids = [
-          "view-caisse", "view-pos-hub", "view-holding", "view-invoices",
-          "view-hr", "view-pnl", "view-costs", "view-history",
-          "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner",
-          "caisse-point-zero-root"
-        ];
-        for (var __i = 0; __i < __ids.length; __i += 1) {
-          var __e = document.getElementById(__ids[__i]);
-          if (__e) {
-            __e.classList.add("hidden");
-            __e.style.display = "none";
-          }
+    if (!hasActiveSession()) {
+      var hiddenIds = [
+        "view-caisse", "view-pos-hub", "view-holding", "view-invoices",
+        "view-hr", "view-pnl", "view-costs", "view-history",
+        "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner",
+        "caisse-point-zero-root"
+      ];
+      for (var i = 0; i < hiddenIds.length; i += 1) {
+        var el = document.getElementById(hiddenIds[i]);
+        if (el) {
+          el.classList.add("hidden");
+          el.style.display = "none";
         }
-        return;
       }
-    } catch (_) {
+      var homeEl = document.getElementById("view-home");
+      if (homeEl) {
+        homeEl.classList.remove("hidden");
+        homeEl.style.display = "";
+      }
       return;
     }
 
     var cleanRoute = normalizePath(routePath);
     var lower = cleanRoute.toLowerCase();
     var isCaisse = lower === "/pos/caisse" || lower.indexOf("/pos/caisse/") === 0;
+
+    var homeView = document.getElementById("view-home");
+    if (homeView) {
+      homeView.classList.add("hidden");
+      homeView.style.display = "none";
+    }
 
     var viewCaisse = document.getElementById("view-caisse");
     if (viewCaisse) {
@@ -152,15 +195,27 @@
   }
 
   function navigateToMenu(targetRoute) {
-    var now = Date.now();
-    if (now - lastNavMs < DEBOUNCE_MS) return;
-    lastNavMs = now;
-
     var clean = normalizePath(targetRoute);
+    if (!hasActiveSession()) {
+      try {
+        if (window.location && window.location.hash !== "#/") {
+          window.location.hash = "#/";
+        }
+      } catch (_) {}
+      applyBrandTitle("/");
+      syncActiveViewPanels("/");
+      return;
+    }
+
+    var now = Date.now();
+    if (clean === lastNavTarget && (now - lastNavMs) < DEBOUNCE_MS) return;
+    lastNavMs = now;
+    lastNavTarget = clean;
+
     var desiredHash = "#" + clean;
 
     try {
-      if (window.location.hash !== desiredHash) {
+      if (window.location && window.location.hash !== desiredHash) {
         window.location.hash = desiredHash;
       }
     } catch (_) {}
@@ -175,9 +230,11 @@
     syncActiveViewPanels(clean);
 
     try {
-      window.dispatchEvent(new CustomEvent("cheer:nav:route-activated", {
-        detail: { route: clean, title: BRAND_TITLE }
-      }));
+      if (typeof window.dispatchEvent === "function" && typeof window.CustomEvent === "function") {
+        window.dispatchEvent(new window.CustomEvent("cheer:nav:route-activated", {
+          detail: { route: clean, title: BRAND_TITLE }
+        }));
+      }
     } catch (_) {}
   }
 
@@ -219,6 +276,13 @@
     var current = normalizePath(window.location.hash || "/POS");
     applyBrandTitle(current);
     syncActiveViewPanels(current);
+  }, { passive: true });
+
+  window.addEventListener("cheer:auth:session-changed", function (ev) {
+    var detail = (ev && ev.detail) || {};
+    var nextRoute = detail.authenticated === true ? "/POS" : "/";
+    applyBrandTitle(nextRoute);
+    syncActiveViewPanels(nextRoute);
   }, { passive: true });
 
   window.addEventListener("cheer:sale_validated", function () {
