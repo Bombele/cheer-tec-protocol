@@ -47,27 +47,54 @@
     };
   }
 
+  function syncGlobalSessionState(sess) {
+    if (typeof window === "undefined") return;
+    try {
+      if (sess.authenticated === true) {
+        window.__LEXWALLET_ACTIVE_SESSION__ = sess;
+      } else {
+        window.__LEXWALLET_ACTIVE_SESSION__ = null;
+      }
+    } catch (_) {}
+    try {
+      if (window.sessionState && typeof window.sessionState === "object") {
+        window.sessionState.authenticated = sess.authenticated;
+        window.sessionState.email = sess.email;
+        window.sessionState.role = sess.role;
+        window.sessionState.activeTenantId = sess.activeTenantId;
+      }
+    } catch (_) {}
+  }
+
   function readStorageSession() {
     if (typeof window === "undefined") return null;
-    if (window.__LEXWALLET_ACTIVE_SESSION__ && typeof window.__LEXWALLET_ACTIVE_SESSION__ === "object") {
-      return normalizeSession(window.__LEXWALLET_ACTIVE_SESSION__);
-    }
     try {
       if (window.localStorage && typeof window.localStorage.getItem === "function") {
         var raw = window.localStorage.getItem(SESSION_KEY);
-        var parsed = safeParse(raw);
-        if (parsed) return normalizeSession(parsed);
+        if (raw !== null) {
+          var parsed = safeParse(raw);
+          if (parsed && parsed.authenticated === true) {
+            return normalizeSession(parsed);
+          }
+          var loggedOut = normalizeSession({ authenticated: false, email: "", role: "none", activeTenantId: DEFAULT_TENANT });
+          syncGlobalSessionState(loggedOut);
+          return loggedOut;
+        }
       }
     } catch (_) {}
+
+    if (window.__LEXWALLET_ACTIVE_SESSION__ && typeof window.__LEXWALLET_ACTIVE_SESSION__ === "object") {
+      if (window.__LEXWALLET_ACTIVE_SESSION__.authenticated === true) {
+        return normalizeSession(window.__LEXWALLET_ACTIVE_SESSION__);
+      }
+    }
     return memorySession ? normalizeSession(memorySession) : null;
   }
 
   function writeStorageSession(sess) {
     memorySession = normalizeSession(sess);
+    syncGlobalSessionState(memorySession);
     if (typeof window === "undefined") return;
-    try {
-      window.__LEXWALLET_ACTIVE_SESSION__ = memorySession;
-    } catch (_) {}
     try {
       if (window.localStorage) {
         if (memorySession.authenticated && typeof window.localStorage.setItem === "function") {
@@ -75,18 +102,6 @@
         } else if (!memorySession.authenticated && typeof window.localStorage.removeItem === "function") {
           window.localStorage.removeItem(SESSION_KEY);
         }
-      }
-    } catch (_) {}
-  }
-
-  function syncGlobalSessionState(sess) {
-    if (typeof window === "undefined") return;
-    try {
-      if (window.sessionState && typeof window.sessionState === "object") {
-        window.sessionState.authenticated = sess.authenticated;
-        window.sessionState.email = sess.email;
-        window.sessionState.role = sess.role;
-        window.sessionState.activeTenantId = sess.activeTenantId;
       }
     } catch (_) {}
   }
@@ -161,7 +176,6 @@
       isHoldingAdmin: isHoldingAdmin,
       getActiveTenantId: getActiveTenantId
     });
-
     window.LexWalletModules = window.LexWalletModules || {};
     window.LexWalletModules.authSession = window.LexWalletAuthSession;
   }
