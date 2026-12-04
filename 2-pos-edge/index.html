@@ -1148,6 +1148,19 @@
             activeVoucher = null;
             quickDiscountPercent = 0;
             sessionState = { authenticated: false, role: 'none', email: '', activeTenantId: sessionState.activeTenantId };
+            try {
+                if (window.LexWalletAuthSession && typeof window.LexWalletAuthSession.clearSession === "function") {
+                    window.LexWalletAuthSession.clearSession(true);
+                }
+            } catch (_) {}
+            try {
+                window.__LEXWALLET_ACTIVE_SESSION__ = null;
+            } catch (_) {}
+            try {
+                if (window.localStorage && typeof window.localStorage.removeItem === "function") {
+                    window.localStorage.removeItem("lexwallet_session_v3");
+                }
+            } catch (_) {}
             persistLocalOnly();
             updateHeader();
             navigateRoute('/');
