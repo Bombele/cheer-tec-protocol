@@ -46,9 +46,9 @@
     if (typeof window === "undefined" || !window.localStorage) return [];
     var ledger = safeParse(window.localStorage.getItem(LEDGER_KEY)) || {};
     var groups = [
-      { kind: "ING", list: Array.isArray(ledger.ingredient_movements) ? ledger.ingredient_movements : [] },
-      { kind: "PRD", list: Array.isArray(ledger.product_movements) ? ledger.product_movements : [] },
-      { kind: "STK", list: Array.isArray(ledger.stock_movements) ? ledger.stock_movements : [] }
+      Array.isArray(ledger.ingredient_movements) ? ledger.ingredient_movements : [],
+      Array.isArray(ledger.product_movements) ? ledger.product_movements : [],
+      Array.isArray(ledger.stock_movements) ? ledger.stock_movements : []
     ];
 
     var totalsByCode = Object.create(null);
@@ -56,8 +56,7 @@
     var count = 0;
 
     for (var g = 0; g < groups.length; g += 1) {
-      var kind = groups[g].kind;
-      var list = groups[g].list;
+      var list = groups[g];
       for (var i = 0; i < list.length && count < MAX_ENTRIES; i += 1) {
         var m = list[i];
         if (!m || typeof m !== "object") continue;
@@ -66,7 +65,6 @@
         if (!code || delta === 0) continue;
 
         var dedupKey = [
-          kind,
           String(m.ticket_id || m.id || ""),
           code,
           String(m.timestamp || ""),
