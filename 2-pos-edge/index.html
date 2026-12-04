@@ -1148,6 +1148,7 @@
             activeVoucher = null;
             quickDiscountPercent = 0;
             sessionState = { authenticated: false, role: 'none', email: '', activeTenantId: sessionState.activeTenantId };
+            persistLocalOnly();
             try {
                 if (window.LexWalletAuthSession && typeof window.LexWalletAuthSession.clearSession === "function") {
                     window.LexWalletAuthSession.clearSession(true);
@@ -1161,7 +1162,6 @@
                     window.localStorage.removeItem("lexwallet_session_v3");
                 }
             } catch (_) {}
-            persistLocalOnly();
             updateHeader();
             navigateRoute('/');
         }
