@@ -1597,15 +1597,29 @@
             container.innerHTML = bd.lines.map((l, idx) => `<div class="py-2 flex justify-between items-center gap-2"><div><p class="font-medium text-slate-200">${l.name}</p><p class="text-[10px] text-slate-400">Qté : ${l.qty} × ${l.price_ht.toFixed(2)}</p></div><div class="flex items-center gap-2"><span class="font-mono text-sky-300">${l.lineNetHt.toFixed(2)}</span><button onclick="removeFromCart(${idx})" class="text-rose-400 font-bold px-1">✕</button></div></div>`).join('');
             document.getElementById('cart-ht').innerText = fmtMoney(bd.netHt); document.getElementById('discount-row').style.display = bd.discountHt > 0 ? 'flex' : 'none'; if (bd.discountHt > 0) document.getElementById('cart-discount').innerText = '-' + fmtMoney(bd.discountHt); document.getElementById('cart-vat').innerText = fmtMoney(bd.totalVat); document.getElementById('cart-total').innerText = fmtMoney(bd.totalTtc);
         }
+        function refreshOperationalViewsAfterMutation(includeCosts) {
+            try { if (typeof updateStockView === "function") updateStockView(); } catch (_) {}
+            try { if (typeof updateRecipesView === "function") updateRecipesView(); } catch (_) {}
+            try { if (typeof updatePnL === "function") updatePnL(); } catch (_) {}
+            if (includeCosts) {
+                try { if (typeof updateCostsView === "function") updateCostsView(); } catch (_) {}
+            }
+        }
+
         function checkout(isTest) {
             if (!sessionState.authenticated || cart.length === 0) return;
-            const t = getActiveTenant(); const bd = computeCartBreakdown(cart, saleType, quickDiscountPercent, activeVoucher); const stamp = formatNowDateTime();
+            const t = getActiveTenant();
+            if (!Array.isArray(t.transactions)) t.transactions = [];
+            const bd = computeCartBreakdown(cart, saleType, quickDiscountPercent, activeVoucher);
+            const stamp = formatNowDateTime();
+            const dateEl = document.getElementById("pos-date-input");
+            const txDate = (dateEl && dateEl.value) ? dateEl.value : stamp.date;
             const tx = {
                 id: `${t.id}-TX-${Date.now()}`,
-                date: document.getElementById('pos-date-input').value,
+                date: txDate,
                 time: stamp.time,
                 created_at: stamp.full,
-                is_test: isTest,
+                is_test: Boolean(isTest),
                 cancelled: false,
                 sale_type: saleType,
                 quick_discount_pct: quickDiscountPercent,
@@ -1622,7 +1636,10 @@
             appendAuditEvent(isTest ? 'TX_TEST' : 'TX_REAL', `${tx.id} • ${fmtMoney(tx.total_ttc)}`);
             queueAndSyncTenant(t);
             cart = []; quickDiscountPercent = 0; activeVoucher = null; setQuickDiscount(0); clearCoupon(); updateCartUI();
-            alert(isTest ? "Mode test enregistré (sans déduction de stock)." : `Vente validée : ${fmtMoney(tx.total_ttc)} — Stock mis à jour.`);
+            if (!isTest) {
+                refreshOperationalViewsAfterMutation(true);
+            }
+            alert(isTest ? "Mode test enregistré (sans déduction de stock)." : `Vente validée : ${fmtMoney(tx.total_ttc)} — Stock, P&L et Coûts mis à jour.`);
         }
         function aggregateTransactions(txList) {
             const active = txList.filter(t => !t.is_test && !t.cancelled); const ca = active.reduce((a, t) => a + t.total_ttc, 0); const ht = active.reduce((a, t) => a + t.total_ht, 0); const vat = active.reduce((a, t) => a + t.vat, 0);
@@ -1678,32 +1695,167 @@
         function renderSupplierPortfolioCheckboxes(sel = []) { const setIds = new Set(sel); document.getElementById('supplier-portfolio-checkboxes').innerHTML = getActiveTenant().ingredients.map(ing => `<label class="flex items-center gap-1.5 text-slate-200"><input type="checkbox" class="sup-ing-chk" value="${ing.id}" ${setIds.has(ing.id) ? 'checked' : ''}/><span>${ing.name}</span></label>`).join(''); }
         function startEditSupplier(supId) { const sup = getActiveTenant().suppliers.find(s => s.id === supId); if (!sup) return; editingSupplierId = supId; document.getElementById('cancel-sup-edit-btn').classList.remove('hidden'); document.getElementById('new-sup-name').value = sup.name || ''; document.getElementById('new-sup-address').value = sup.address || ''; document.getElementById('new-sup-contact').value = sup.contact || ''; document.getElementById('new-sup-vat-reg').value = `${sup.vatNumber || ''} / ${sup.companyNumber || ''}`; document.getElementById('save-sup-btn').innerText = 'Enregistrer'; renderSupplierPortfolioCheckboxes(getActiveTenant().ingredients.filter(i => i.supplierId === supId).map(i => i.id)); }
         function resetSupplierForm() { editingSupplierId = null; document.getElementById('cancel-sup-edit-btn').classList.add('hidden'); ['new-sup-name', 'new-sup-address', 'new-sup-contact', 'new-sup-vat-reg'].forEach(id => { document.getElementById(id).value = ''; }); document.getElementById('save-sup-btn').innerText = '+ Ajouter Fournisseur'; renderSupplierPortfolioCheckboxes([]); }
-        function deleteSupplier(supId) { const t = getActiveTenant(); if (t.suppliers.length <= 1) return; const fb = t.suppliers.find(s => s.id !== supId); t.suppliers = t.suppliers.filter(s => s.id !== supId); if (fb) t.ingredients = t.ingredients.map(i => i.supplierId === supId ? { ...i, supplierId: fb.id } : i); queueAndSyncTenant(t); resetSupplierForm(); updateStockView(); }
-        function saveSupplierForm() { const t = getActiveTenant(); const name = (document.getElementById('new-sup-name').value || '').trim(); if (!name) return; const parts = (document.getElementById('new-sup-vat-reg').value || '').split('/').map(s => s.trim()); const checked = Array.from(document.querySelectorAll('.sup-ing-chk:checked')).map(el => el.value); let targetId = editingSupplierId; if (editingSupplierId) t.suppliers = t.suppliers.map(s => s.id === editingSupplierId ? { ...s, name, address: document.getElementById('new-sup-address').value.trim() || '-', contact: document.getElementById('new-sup-contact').value.trim() || '-', vatNumber: parts[0] || '-', companyNumber: parts[1] || parts[0] || '-' } : s); else { targetId = 'SUP-' + Date.now(); t.suppliers.push({ id: targetId, name, address: document.getElementById('new-sup-address').value.trim() || '-', contact: document.getElementById('new-sup-contact').value.trim() || '-', vatNumber: parts[0] || '-', companyNumber: parts[1] || parts[0] || '-' }); } if (checked.length > 0) t.ingredients = t.ingredients.map(i => checked.includes(i.id) ? { ...i, supplierId: targetId } : i); queueAndSyncTenant(t); resetSupplierForm(); updateStockView(); }
+        function ensureNormalizedLotCode(ingId, currentLot, suffix) {
+            const cleanLot = String(currentLot || "").trim();
+            if (cleanLot) return cleanLot;
+            const cleanId = String(ingId || "LOT").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+            return `LOT-${cleanId}-${suffix || "01"}`;
+        }
+
+        function deleteSupplier(supId) {
+            const t = getActiveTenant();
+            if (!Array.isArray(t.suppliers) || t.suppliers.length <= 1) return;
+            const fb = t.suppliers.find(s => s.id !== supId);
+            t.suppliers = t.suppliers.filter(s => s.id !== supId);
+            if (fb && Array.isArray(t.ingredients)) {
+                t.ingredients = t.ingredients.map(i => i.supplierId === supId ? { ...i, supplierId: fb.id } : i);
+            }
+            queueAndSyncTenant(t);
+            resetSupplierForm();
+            refreshOperationalViewsAfterMutation(false);
+        }
+
+        function saveSupplierForm() {
+            const t = getActiveTenant();
+            const name = (document.getElementById('new-sup-name').value || '').trim();
+            if (!name) return;
+            if (!Array.isArray(t.suppliers)) t.suppliers = [];
+            if (!Array.isArray(t.ingredients)) t.ingredients = [];
+            const suffix = String(t.id || "01").slice(-2);
+            const parts = (document.getElementById('new-sup-vat-reg').value || '').split('/').map(s => s.trim());
+            const checked = Array.from(document.querySelectorAll('.sup-ing-chk:checked')).map(el => el.value);
+            let targetId = editingSupplierId;
+
+            if (editingSupplierId) {
+                t.suppliers = t.suppliers.map(s => s.id === editingSupplierId ? {
+                    ...s,
+                    name,
+                    address: document.getElementById('new-sup-address').value.trim() || '-',
+                    contact: document.getElementById('new-sup-contact').value.trim() || '-',
+                    vatNumber: parts[0] || '-',
+                    companyNumber: parts[1] || parts[0] || '-'
+                } : s);
+            } else {
+                targetId = 'SUP-' + Date.now();
+                t.suppliers.push({
+                    id: targetId,
+                    name,
+                    address: document.getElementById('new-sup-address').value.trim() || '-',
+                    contact: document.getElementById('new-sup-contact').value.trim() || '-',
+                    vatNumber: parts[0] || '-',
+                    companyNumber: parts[1] || parts[0] || '-'
+                });
+            }
+
+            t.ingredients = t.ingredients.map(i => {
+                const assigned = checked.includes(i.id) ? targetId : i.supplierId;
+                return {
+                    ...i,
+                    supplierId: assigned,
+                    lot: ensureNormalizedLotCode(i.id, i.lot, suffix),
+                    initialQty: Math.max(0, Number(i.initialQty ?? 250) || 0),
+                    wasteQty: Math.max(0, Number(i.wasteQty ?? 0) || 0),
+                    minThreshold: Math.max(0, Number(i.minThreshold ?? 40) || 0),
+                    unitCost: Math.max(0, Number(i.unitCost ?? 1.5) || 0),
+                    orderQty: Math.max(1, Number(i.orderQty ?? 50) || 50)
+                };
+            });
+
+            queueAndSyncTenant(t);
+            resetSupplierForm();
+            refreshOperationalViewsAfterMutation(false);
+        }
+
         function updateStockView() {
             const t = getActiveTenant();
             const st = computeStockState();
             const validCount = (t.transactions || []).filter(tx => !tx.is_test && !tx.cancelled).length;
             const totalUnitsSold = (t.transactions || []).filter(tx => !tx.is_test && !tx.cancelled).reduce((sum, tx) => sum + (tx.items || []).reduce((s2, l) => s2 + Number(l.qty || 0), 0), 0);
-            document.getElementById('stock-tickets-summary').innerText =
-                `Calcul réel sur ${validCount} ticket(s) validé(s) (${totalUnitsSold} article(s) facturé(s)) • Plats & Boissons inclus` + (st._soldItems && st._soldItems.length ? ` : ` + st._soldItems.slice(0, 6).map(x => `${x.name} (x${x.qty})`).join(", ") : "");
+            const sumEl = document.getElementById('stock-tickets-summary');
+            if (sumEl) {
+                sumEl.innerText = `Calcul réel sur ${validCount} ticket(s) validé(s) (${totalUnitsSold} article(s) facturé(s)) • Plats & Boissons inclus` + (st._soldItems && st._soldItems.length ? ` : ` + st._soldItems.slice(0, 6).map(x => `${x.name} (x${x.qty})`).join(", ") : "");
+            }
 
             renderSupplierPortfolioCheckboxes(editingSupplierId ? t.ingredients.filter(i => i.supplierId === editingSupplierId).map(i => i.id) : Array.from(document.querySelectorAll('.sup-ing-chk:checked')).map(el => el.value));
-            document.getElementById('stock-table-body').innerHTML = st.map(s => {
-                const opts = t.suppliers.map(sup => `<option value="${sup.id}" ${sup.id === s.supplierId ? 'selected' : ''}>${sup.name}</option>`).join('');
-                return `<tr><td class="p-3 font-bold">${s.name} <span class="text-[10px] text-slate-500">(${s.lot})</span></td><td class="p-3"><select onchange="assignIngredientSupplier('${s.id}', this.value)" class="bg-slate-900 border border-slate-700 px-2 py-1 rounded text-sky-300 text-xs">${opts}</select></td><td class="p-3"><input type="number" min="0" value="${s.initialQty}" onchange="updateInitialStock('${s.id}', this.value)" class="w-20 bg-slate-900 border border-slate-700 px-2 py-1 rounded text-white text-right"/></td><td class="p-3 text-amber-400 font-bold">-${s.consumedQty}</td><td class="p-3"><input type="number" min="0" value="${s.wasteQty}" onchange="updateWasteQty('${s.id}', this.value)" class="w-16 bg-slate-900 border border-rose-900/70 px-2 py-1 rounded text-rose-300 text-right"/></td><td class="p-3 font-bold ${s.needsOrder ? 'text-rose-400' : 'text-emerald-400'}">${s.currentQty}</td><td class="p-3"><input type="number" min="0" value="${s.minThreshold}" onchange="updateMinThreshold('${s.id}', this.value)" class="w-16 bg-slate-900 border border-slate-700 px-2 py-1 rounded text-slate-200 text-right"/></td></tr>`;
-            }).join('');
-            document.getElementById('suppliers-portfolio-grid').innerHTML = t.suppliers.map(sup => { const items = st.filter(i => i.supplierId === sup.id); return `<div class="bg-slate-900 border border-slate-800 p-3 rounded-xl flex flex-col justify-between space-y-2"><div><p class="font-bold text-sky-300 text-sm">${sup.name}</p><ul class="text-[11px] text-emerald-300 mt-1">${items.map(p => `<li>• ${p.name} (${p.currentQty})</li>`).join('')}</ul></div><div class="flex gap-2 pt-2 border-t border-slate-800"><button onclick="startEditSupplier('${sup.id}')" class="bg-slate-800 text-sky-300 px-2.5 py-1 rounded text-[11px] font-bold flex-1">Modifier</button><button onclick="deleteSupplier('${sup.id}')" class="bg-rose-950 text-rose-300 px-2.5 py-1 rounded text-[11px] font-bold">Supprimer</button></div></div>`; }).join('');
-            const poCards = t.suppliers.map(sup => { const needed = st.filter(i => i.supplierId === sup.id && i.needsOrder); if (needed.length === 0) return ''; return `<div class="bg-slate-900 border border-amber-700/50 p-4 rounded-xl space-y-2"><div class="flex justify-between items-center"><p class="font-bold text-amber-300">${sup.name}</p><button onclick="openAdminModal('validate_po', '${sup.id}')" class="bg-emerald-600 text-white px-3 py-1.5 rounded font-bold text-xs">Valider Bon</button></div>${needed.map(n => `<p class="text-slate-300">• ${n.name} : +${n.suggestedQty}</p>`).join('')}</div>`; }).filter(Boolean);
-            document.getElementById('suggested-po-container').innerHTML = poCards.length === 0 ? '<p class="text-emerald-400">Stocks conformes.</p>' : poCards.join('');
-            document.getElementById('validated-po-history').innerHTML = (t.validatedPOs || []).slice(0, 5).map(po => `<p class="text-[11px] text-slate-300">• ${po.poId} — ${po.supplierName}</p>`).join('');
+            const stockBody = document.getElementById('stock-table-body');
+            if (stockBody) {
+                stockBody.innerHTML = st.map(s => {
+                    const opts = (t.suppliers || []).map(sup => `<option value="${sup.id}" ${sup.id === s.supplierId ? 'selected' : ''}>${sup.name}</option>`).join('');
+                    return `<tr><td class="p-3 font-bold">${s.name} <span class="text-[10px] text-slate-500">(${s.lot})</span></td><td class="p-3"><select onchange="assignIngredientSupplier('${s.id}', this.value)" class="bg-slate-900 border border-slate-700 px-2 py-1 rounded text-sky-300 text-xs">${opts}</select></td><td class="p-3"><input type="number" min="0" value="${s.initialQty}" onchange="updateInitialStock('${s.id}', this.value)" class="w-20 bg-slate-900 border border-slate-700 px-2 py-1 rounded text-white text-right"/></td><td class="p-3 text-amber-400 font-bold">-${s.consumedQty}</td><td class="p-3"><input type="number" min="0" value="${s.wasteQty}" onchange="updateWasteQty('${s.id}', this.value)" class="w-16 bg-slate-900 border border-rose-900/70 px-2 py-1 rounded text-rose-300 text-right"/></td><td class="p-3 font-bold ${s.needsOrder ? 'text-rose-400' : 'text-emerald-400'}">${s.currentQty}</td><td class="p-3"><input type="number" min="0" value="${s.minThreshold}" onchange="updateMinThreshold('${s.id}', this.value)" class="w-16 bg-slate-900 border border-slate-700 px-2 py-1 rounded text-slate-200 text-right"/></td></tr>`;
+                }).join('');
+            }
+            const portGrid = document.getElementById('suppliers-portfolio-grid');
+            if (portGrid) {
+                portGrid.innerHTML = (t.suppliers || []).map(sup => {
+                    const items = st.filter(i => i.supplierId === sup.id);
+                    return `<div class="bg-slate-900 border border-slate-800 p-3 rounded-xl flex flex-col justify-between space-y-2"><div><p class="font-bold text-sky-300 text-sm">${sup.name}</p><ul class="text-[11px] text-emerald-300 mt-1">${items.map(p => `<li>• ${p.name} (${p.currentQty})</li>`).join('')}</ul></div><div class="flex gap-2 pt-2 border-t border-slate-800"><button onclick="startEditSupplier('${sup.id}')" class="bg-slate-800 text-sky-300 px-2.5 py-1 rounded text-[11px] font-bold flex-1">Modifier</button><button onclick="deleteSupplier('${sup.id}')" class="bg-rose-950 text-rose-300 px-2.5 py-1 rounded text-[11px] font-bold">Supprimer</button></div></div>`;
+                }).join('');
+            }
+            const poCards = (t.suppliers || []).map(sup => {
+                const needed = st.filter(i => i.supplierId === sup.id && i.needsOrder);
+                if (needed.length === 0) return '';
+                return `<div class="bg-slate-900 border border-amber-700/50 p-4 rounded-xl space-y-2"><div class="flex justify-between items-center"><p class="font-bold text-amber-300">${sup.name}</p><button onclick="openAdminModal('validate_po', '${sup.id}')" class="bg-emerald-600 text-white px-3 py-1.5 rounded font-bold text-xs">Valider Bon</button></div>${needed.map(n => `<p class="text-slate-300">• ${n.name} : +${n.suggestedQty}</p>`).join('')}</div>`;
+            }).filter(Boolean);
+            const sugEl = document.getElementById('suggested-po-container');
+            if (sugEl) sugEl.innerHTML = poCards.length === 0 ? '<p class="text-emerald-400">Stocks conformes.</p>' : poCards.join('');
+            const histPoEl = document.getElementById('validated-po-history');
+            if (histPoEl) histPoEl.innerHTML = (t.validatedPOs || []).slice(0, 5).map(po => `<p class="text-[11px] text-slate-300">• ${po.poId} — ${po.supplierName}</p>`).join('');
         }
-        function updateRecipesView() { const t = getActiveTenant(); const sm = {}; computeStockState().forEach(s => { sm[s.id] = s; }); const all = []; CATALOG_CATEGORIES.forEach(c => c.items.forEach(i => all.push(i))); document.getElementById('recipes-grid').innerHTML = all.map(item => `<div class="bg-slate-950 border border-slate-800 p-4 rounded-xl space-y-2"><p class="font-bold text-sky-300 text-sm">${item.name}</p><ul class="space-y-1 text-[11px]">${Object.entries(item.recipe || {}).map(([id, q]) => `<li class="text-slate-300">• ${sm[id]?.name || id} : ${q} (${sm[id]?.lot || '-'})</li>`).join('')}</ul></div>`).join(''); }
-        function assignIngredientSupplier(ingId, supId) { const t = getActiveTenant(); t.ingredients = t.ingredients.map(i => i.id === ingId ? { ...i, supplierId: supId } : i); queueAndSyncTenant(t); updateStockView(); }
-        function updateInitialStock(ingId, v) { const t = getActiveTenant(); t.ingredients = t.ingredients.map(i => i.id === ingId ? { ...i, initialQty: Math.max(0, parseInt(v, 10) || 0) } : i); queueAndSyncTenant(t); updateStockView(); }
-        function updateWasteQty(ingId, v) { const t = getActiveTenant(); t.ingredients = t.ingredients.map(i => i.id === ingId ? { ...i, wasteQty: Math.max(0, parseInt(v, 10) || 0) } : i); queueAndSyncTenant(t); updateStockView(); }
-        function updateMinThreshold(ingId, v) { const t = getActiveTenant(); t.ingredients = t.ingredients.map(i => i.id === ingId ? { ...i, minThreshold: Math.max(0, parseInt(v, 10) || 0) } : i); queueAndSyncTenant(t); updateStockView(); }
-        function validateSupplierPurchaseOrder(supId) { const t = getActiveTenant(); const sup = t.suppliers.find(s => s.id === supId); const needed = computeStockState().filter(i => i.supplierId === supId && i.needsOrder); if (!sup || needed.length === 0) return; t.ingredients = t.ingredients.map(ing => { const m = needed.find(n => n.id === ing.id); return m ? { ...ing, initialQty: Number(ing.initialQty || 0) + Number(m.suggestedQty || 0) } : ing; }); t.validatedPOs.unshift({ poId: 'PO-' + Date.now(), validated_at: formatNowDateTime().full, supplierName: sup.name }); queueAndSyncTenant(t); updateStockView(); }
+
+        function updateRecipesView() {
+            const t = getActiveTenant();
+            const sm = {};
+            computeStockState().forEach(s => { sm[s.id] = s; });
+            const all = [];
+            CATALOG_CATEGORIES.forEach(c => c.items.forEach(i => all.push(i)));
+            const grid = document.getElementById('recipes-grid');
+            if (!grid) return;
+            grid.innerHTML = all.map(item => `<div class="bg-slate-950 border border-slate-800 p-4 rounded-xl space-y-2"><p class="font-bold text-sky-300 text-sm">${item.name}</p><ul class="space-y-1 text-[11px]">${Object.entries(item.recipe || {}).map(([id, q]) => `<li class="text-slate-300">• ${sm[id]?.name || id} : ${q} (${sm[id]?.lot || '-'})</li>`).join('')}</ul></div>`).join('');
+        }
+
+        function assignIngredientSupplier(ingId, supId) {
+            const t = getActiveTenant();
+            t.ingredients = t.ingredients.map(i => i.id === ingId ? { ...i, supplierId: supId } : i);
+            queueAndSyncTenant(t);
+            refreshOperationalViewsAfterMutation(false);
+        }
+
+        function updateInitialStock(ingId, v) {
+            const t = getActiveTenant();
+            t.ingredients = t.ingredients.map(i => i.id === ingId ? { ...i, initialQty: Math.max(0, parseInt(v, 10) || 0) } : i);
+            queueAndSyncTenant(t);
+            refreshOperationalViewsAfterMutation(true);
+        }
+
+        function updateWasteQty(ingId, v) {
+            const t = getActiveTenant();
+            t.ingredients = t.ingredients.map(i => i.id === ingId ? { ...i, wasteQty: Math.max(0, parseInt(v, 10) || 0) } : i);
+            queueAndSyncTenant(t);
+            refreshOperationalViewsAfterMutation(true);
+        }
+
+        function updateMinThreshold(ingId, v) {
+            const t = getActiveTenant();
+            t.ingredients = t.ingredients.map(i => i.id === ingId ? { ...i, minThreshold: Math.max(0, parseInt(v, 10) || 0) } : i);
+            queueAndSyncTenant(t);
+            refreshOperationalViewsAfterMutation(false);
+        }
+
+        function validateSupplierPurchaseOrder(supId) {
+            const t = getActiveTenant();
+            const sup = t.suppliers.find(s => s.id === supId);
+            const needed = computeStockState().filter(i => i.supplierId === supId && i.needsOrder);
+            if (!sup || needed.length === 0) return;
+            t.ingredients = t.ingredients.map(ing => {
+                const m = needed.find(n => n.id === ing.id);
+                return m ? { ...ing, initialQty: Number(ing.initialQty || 0) + Number(m.suggestedQty || 0) } : ing;
+            });
+            if (!Array.isArray(t.validatedPOs)) t.validatedPOs = [];
+            t.validatedPOs.unshift({ poId: 'PO-' + Date.now(), validated_at: formatNowDateTime().full, supplierName: sup.name });
+            queueAndSyncTenant(t);
+            refreshOperationalViewsAfterMutation(false);
+        }
+
         function exportFullAuditBundle() { const t = getActiveTenant(); const d = document.getElementById('pos-date-input').value; const payload = { exported_at: formatNowDateTime().full, tenant: { id: t.id, name: t.name, kyc: t.kyc, fiscal: t.fiscal }, pnl_day: aggregateTransactions((t.transactions || []).filter(tx => tx.date === d)), costs: computeFinancialSnapshot(d), stocks: computeStockState(), invoices: t.invoices, hr_shifts: t.hrShifts, audit: t.auditEntries }; const blob = new Blob([JSON.stringify({ ...payload, integrity_hash: computeIntegrityHash(JSON.stringify(payload)) }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `lexwallet-${t.id}-audit.json`; a.click(); URL.revokeObjectURL(url); }
         function exportBackupJson() { const t = getActiveTenant(); const blob = new Blob([JSON.stringify(t, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `lexwallet-${t.id}-backup.json`; a.click(); URL.revokeObjectURL(url); }
         window.updatePnL = updatePnL;
