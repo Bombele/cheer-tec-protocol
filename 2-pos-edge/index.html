@@ -1588,6 +1588,18 @@
         window.updatePnL = updatePnL;
         window.updateStockView = updateStockView;
         window.updateHistory = updateHistory;
+        function updateCostsView() {
+            try {
+                if (typeof hydrateTenantInputs === "function") {
+                    hydrateTenantInputs();
+                }
+                const dateEl = document.getElementById("pos-date-input");
+                const dateVal = (dateEl && dateEl.value) || (typeof formatNowDateTime === "function" ? formatNowDateTime().date : "");
+                if (typeof computeFinancialSnapshot === "function") {
+                    computeFinancialSnapshot(dateVal);
+                }
+            } catch (_) {}
+        }
         window.updateCostsView = updateCostsView;
         window.syncActiveView = syncActiveView;
         function importBackupJson(event) { const file = event.target.files && event.target.files[0]; if (!file) return; const reader = new FileReader(); reader.onload = () => { try { const data = JSON.parse(String(reader.result || '{}')); const t = getActiveTenant(); tenantStore[t.id] = { ...t, ...data, id: t.id, ingredients: normalizeIngredientsWithBeverages(data.ingredients || t.ingredients, 250, t.id.slice(-2)) }; queueAndSyncTenant(tenantStore[t.id]); syncActiveView(); alert("Sauvegarde importée."); } catch (_) { alert("JSON invalide."); } }; reader.readAsText(file); }
