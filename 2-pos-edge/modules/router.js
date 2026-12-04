@@ -94,7 +94,7 @@
     return s;
   }
 
-  function setElHidden(id, hidden) {
+  function setElHidden(id, hidden, visibleDisplay) {
     if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
     var el = document.getElementById(id);
     if (!el) return;
@@ -103,7 +103,7 @@
       if (el.style) el.style.display = "none";
     } else {
       if (el.classList && typeof el.classList.remove === "function") el.classList.remove("hidden");
-      if (el.style) el.style.display = "";
+      if (el.style) el.style.display = visibleDisplay !== undefined ? visibleDisplay : "";
     }
   }
 
@@ -121,18 +121,18 @@
       "caisse-point-zero-root"
     ];
     for (var i = 0; i < hiddenIds.length; i += 1) {
-      setElHidden(hiddenIds[i], true);
+      setElHidden(hiddenIds[i], true, "none");
     }
-    setElHidden("view-home", false);
+    setElHidden("view-home", false, "");
   }
 
   function applyAuthenticatedContainers(cleanRoute) {
-    setElHidden("view-home", true);
-    setElHidden("pos-subnav", false);
+    setElHidden("view-home", true, "none");
+    setElHidden("pos-subnav", false, "");
     var isCaisse = cleanRoute === "/POS/caisse";
-    setElHidden("view-caisse", !isCaisse);
-    setElHidden("caisse-point-zero-root", !isCaisse);
-    setElHidden("view-pos-hub", isCaisse);
+    setElHidden("view-caisse", !isCaisse, isCaisse ? "block" : "none");
+    setElHidden("caisse-point-zero-root", !isCaisse, isCaisse ? "block" : "none");
+    setElHidden("view-pos-hub", isCaisse, !isCaisse ? "block" : "none");
   }
 
   function renderRouteViews(routePath) {
