@@ -979,6 +979,11 @@
   }, 1500) : null;
 
   window.LexWalletModules = window.LexWalletModules || {};
+  window.renderCaissePointZero = renderCaissePointZero;
+  if (typeof globalThis === "object" && globalThis) {
+    globalThis.renderCaissePointZero = renderCaissePointZero;
+  }
+
   window.LexWalletModules.caisse = Object.freeze({
     id: "caisse",
     role: "point-zero",
