@@ -1,196 +1,195 @@
-/* Module alimente : 2-pos-edge/index.html (recettes, stocks, lots, iotSensors), caisse.js et stocks-ingredients.js */
+/* Module alimente : 2-pos-edge/index.html, caisse.js, pnl-stocks-bridge.js, stocks-ingredients.js et nav-sync.js */
 (function () {
   "use strict";
 
-  var MAX_QUEUE_ITEMS = 120;
-  var PREP_STORAGE_KEY = "cheer_kitchen_prep_queue_v1";
+  var PREP_KEY = "cheer_kitchen_prep_v1";
+  var SESSION_KEY = "lexwallet_session_v3";
+  var MAX_QUEUE = 150;
+  var STAGES = Object.freeze(["en_attente", "en_preparation", "pret"]);
+  var refreshingKitchen = false;
 
-  var STATION_CADENCE_SEC = Object.freeze({
-    "GRILL-CHAUD": 180,
-    "CHEESE-WINDOW": 120,
-    "BAR-BOISSONS": 60,
-    "EMBALLAGE-EXPEDITION": 75
-  });
+  var root = typeof globalThis !== "undefined"
+    ? globalThis
+    : (typeof window !== "undefined" ? window : this);
 
-  function safeParseArray(raw) {
-    if (!raw || typeof raw !== "string") return [];
+  function safeParse(raw) {
+    if (!raw || typeof raw !== "string") return null;
     try {
       var parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
+      return parsed && typeof parsed === "object" ? parsed : null;
     } catch (_) {
-      return [];
+      return null;
     }
   }
 
-  function resolveStation(item, saleMode) {
-    var mode = saleMode === "emporter" ? "emporter" : "sur_place";
-    if (mode === "emporter") {
-      return "EMBALLAGE-EXPEDITION";
+  function hasActiveSession() {
+    if (!root) return false;
+    try {
+      if (root.LexWalletAuthSession && typeof root.LexWalletAuthSession.isAuthenticated === "function") {
+        if (root.LexWalletAuthSession.isAuthenticated() === true) return true;
+      }
+    } catch (_) {}
+    try {
+      if (root.__LEXWALLET_ACTIVE_SESSION__ && root.__LEXWALLET_ACTIVE_SESSION__.authenticated === true) {
+        return true;
+      }
+    } catch (_) {}
+    try {
+      if (typeof root.sessionState !== "undefined" && root.sessionState && root.sessionState.authenticated === true) {
+        return true;
+      }
+    } catch (_) {}
+    try {
+      if (root.localStorage && typeof root.localStorage.getItem === "function") {
+        var parsed = safeParse(root.localStorage.getItem(SESSION_KEY));
+        if (parsed && parsed.authenticated === true) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function readQueue() {
+    var storage = root && root.localStorage ? root.localStorage : null;
+    if (!storage || typeof storage.getItem !== "function") return [];
+    var parsed = safeParse(storage.getItem(PREP_KEY));
+    if (!parsed || !Array.isArray(parsed.tickets)) return [];
+    return parsed.tickets.slice(0, MAX_QUEUE);
+  }
+
+  function writeQueue(tickets) {
+    var storage = root && root.localStorage ? root.localStorage : null;
+    if (!storage || typeof storage.setItem !== "function") return false;
+    var bounded = Array.isArray(tickets) ? tickets.slice(0, MAX_QUEUE) : [];
+    try {
+      storage.setItem(PREP_KEY, JSON.stringify({
+        version: "v1",
+        updated_at: new Date().toISOString(),
+        tickets: bounded
+      }));
+      return true;
+    } catch (_) {
+      return false;
     }
-    var group = String((item && item.baseGroup) || "").toLowerCase();
+  }
+
+  function inferStation(item) {
     var sku = String((item && item.sku) || "").toUpperCase();
-    if (group.indexOf("boisson") !== -1 || group.indexOf("vin") !== -1 || sku.indexOf("BEV-") === 0 || sku.indexOf("SPIRIT-") === 0) {
-      return "BAR-BOISSONS";
+    var name = String((item && item.name) || "").toLowerCase();
+    if (sku.indexOf("BOISSON") === 0 || sku.indexOf("VIN") === 0 || name.indexOf("vin") !== -1 || name.indexOf("boisson") !== -1) {
+      return "bar_comptoir";
     }
-    if (sku.indexOf("CHEESE-") === 0 || group.indexOf("cheese") !== -1) {
-      return "CHEESE-WINDOW";
-    }
-    return "GRILL-CHAUD";
+    return "grill_cheese";
   }
 
-  function estimatePrepSeconds(items, saleMode) {
-    var list = Array.isArray(items) ? items : [];
-    var mode = saleMode === "emporter" ? "emporter" : "sur_place";
-    var totalSec = 0;
-    for (var i = 0; i < list.length; i += 1) {
-      var it = list[i] || {};
-      var qty = Math.max(1, parseInt(it.qty, 10) || 1);
-      var st = resolveStation(it, mode);
-      var baseSec = STATION_CADENCE_SEC[st] || 120;
-      totalSec += baseSec + Math.max(0, qty - 1) * Math.round(baseSec * 0.45);
-    }
-    if (mode === "emporter") {
-      totalSec += 30;
-    }
-    return totalSec;
-  }
+  function enqueueSale(salePayload, itemsList) {
+    if (!hasActiveSession()) return null;
+    var src = salePayload && typeof salePayload === "object" ? salePayload : {};
+    var ticketId = String(src.ticketId || src.ticket_id || src.id || "").trim();
+    if (!ticketId) return null;
 
-  function inspectRecipeLots(items) {
-    var list = Array.isArray(items) ? items : [];
-    var ingredients = [];
-    try {
-      if (typeof window.getActiveTenant === "function") {
-        var t = window.getActiveTenant();
-        if (t && Array.isArray(t.ingredients)) {
-          ingredients = t.ingredients;
-        }
-      }
-    } catch (_) {}
-
-    var ingMap = {};
-    for (var i = 0; i < ingredients.length; i += 1) {
-      var ing = ingredients[i];
-      if (ing && ing.id) {
-        ingMap[ing.id] = ing;
+    var current = readQueue();
+    for (var i = 0; i < current.length; i += 1) {
+      if (current[i] && current[i].ticketId === ticketId) {
+        return current[i];
       }
     }
 
-    var alerts = [];
-    for (var j = 0; j < list.length; j += 1) {
-      var item = list[j] || {};
-      var qty = Math.max(1, parseInt(item.qty, 10) || 1);
-      var recipe = item.recipe && typeof item.recipe === "object" ? item.recipe : {};
-      var keys = Object.keys(recipe);
-      for (var k = 0; k < keys.length; k += 1) {
-        var ingId = keys[k];
-        var needQty = (Number(recipe[ingId]) || 0) * qty;
-        var found = ingMap[ingId];
-        var availQty = found ? (Number(found.initialQty || 0) - Number(found.wasteQty || 0)) : 0;
-        if (!found || availQty < needQty) {
-          alerts.push({
-            sku: item.sku || "ITEM",
-            ingredientId: ingId,
-            lot: found ? (found.lot || "SANS-LOT") : "MANQUANT",
-            required: needQty,
-            available: Math.max(0, availQty)
-          });
-        }
-      }
+    var rawItems = Array.isArray(itemsList)
+      ? itemsList
+      : (Array.isArray(src.items) ? src.items : []);
+    var prepItems = [];
+    for (var j = 0; j < rawItems.length && j < 50; j += 1) {
+      var it = rawItems[j] || {};
+      var qty = Math.max(1, Number(it.qty || 1));
+      prepItems.push({
+        sku: String(it.sku || "ITEM"),
+        name: String(it.name || "Article"),
+        qty: qty,
+        station: inferStation(it),
+        recipe: it.recipe && typeof it.recipe === "object" ? it.recipe : {}
+      });
     }
-    return alerts;
-  }
 
-  function loadPrepQueue() {
-    if (typeof window === "undefined" || !window.localStorage) return [];
-    try {
-      return safeParseArray(window.localStorage.getItem(PREP_STORAGE_KEY)).slice(0, MAX_QUEUE_ITEMS);
-    } catch (_) {
-      return [];
-    }
-  }
-
-  function savePrepQueue(queue) {
-    if (typeof window === "undefined" || !window.localStorage) return;
-    try {
-      var bounded = (Array.isArray(queue) ? queue : []).slice(0, MAX_QUEUE_ITEMS);
-      window.localStorage.setItem(PREP_STORAGE_KEY, JSON.stringify(bounded));
-    } catch (_) {}
-  }
-
-  function enqueueSalePreparation(salePayload) {
-    var payload = salePayload && typeof salePayload === "object" ? salePayload : {};
-    var sale = payload.sale && typeof payload.sale === "object" ? payload.sale : payload;
-    var items = Array.isArray(payload.items) ? payload.items : (Array.isArray(sale.items) ? sale.items : []);
-    var mode = sale.sale_type === "emporter" || sale.saleMode === "emporter" ? "emporter" : "sur_place";
-
-    var tickets = items.map(function (it, idx) {
-      return {
-        lineId: idx + 1,
-        sku: it.sku || "SKU",
-        name: it.name || "Article",
-        qty: Math.max(1, parseInt(it.qty, 10) || 1),
-        station: resolveStation(it, mode),
-        status: "EN_PREPARATION"
-      };
-    });
-
-    var lotAlerts = inspectRecipeLots(items);
-    var prepSec = estimatePrepSeconds(items, mode);
-    var entry = {
-      orderId: sale.id || sale.ticketId || ("KDS-" + Date.now()),
-      saleMode: mode,
-      createdAt: new Date().toISOString(),
-      estimatedSeconds: prepSec,
-      lotAlerts: lotAlerts,
-      status: lotAlerts.length > 0 ? "ALERTE_LOT_STOCK" : "PRETE_A_LANCER",
-      stations: tickets
+    var ticket = {
+      ticketId: ticketId,
+      stage: STAGES[0],
+      created_at: String(src.timestamp || src.created_at || new Date().toISOString()),
+      items: prepItems
     };
 
-    var queue = loadPrepQueue();
-    queue.unshift(entry);
-    queue = queue.slice(0, MAX_QUEUE_ITEMS);
-    savePrepQueue(queue);
-
-    if (typeof window.dispatchEvent === "function" && typeof window.CustomEvent === "function") {
-      try {
-        window.dispatchEvent(new window.CustomEvent("cheer:kitchen:order-queued", { detail: entry }));
-      } catch (_) {}
-    }
-
-    return entry;
+    current.unshift(ticket);
+    writeQueue(current);
+    refreshKitchenView();
+    return ticket;
   }
 
-  function advanceOrderStatus(orderId, nextStatus) {
-    var allowed = { "EN_PREPARATION": 1, "PRETE_A_LANCER": 1, "PRET_SERVICE": 1, "SERVI": 1 };
-    var targetStatus = allowed[nextStatus] ? nextStatus : "PRET_SERVICE";
-    var queue = loadPrepQueue();
-    var updated = false;
-    for (var i = 0; i < queue.length; i += 1) {
-      if (queue[i] && queue[i].orderId === orderId) {
-        queue[i].status = targetStatus;
-        queue[i].updatedAt = new Date().toISOString();
-        updated = true;
+  function advanceStage(ticketId) {
+    if (!hasActiveSession()) return null;
+    var id = String(ticketId || "").trim();
+    if (!id) return null;
+    var current = readQueue();
+    var updated = null;
+    for (var i = 0; i < current.length; i += 1) {
+      if (current[i] && current[i].ticketId === id) {
+        var idx = STAGES.indexOf(current[i].stage);
+        var nextIdx = idx >= 0 && idx < STAGES.length - 1 ? idx + 1 : STAGES.length - 1;
+        current[i].stage = STAGES[nextIdx];
+        current[i].updated_at = new Date().toISOString();
+        updated = current[i];
         break;
       }
     }
     if (updated) {
-      savePrepQueue(queue);
+      writeQueue(current);
+      refreshKitchenView();
     }
     return updated;
   }
 
-  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("cheer:sale_validated", function (ev) {
-      enqueueSalePreparation((ev && ev.detail) || {});
-    }, { passive: true });
+  function refreshKitchenView() {
+    if (refreshingKitchen) return readQueue();
+    refreshingKitchen = true;
+    try {
+      var queue = readQueue();
+      if (root && typeof root.renderKitchenPrep === "function") {
+        try { root.renderKitchenPrep(queue); } catch (_) {}
+      }
+      if (root && typeof root.dispatchEvent === "function" && typeof root.CustomEvent === "function") {
+        try {
+          root.dispatchEvent(new root.CustomEvent("cheer:kitchen:updated", {
+            detail: { tickets: queue, count: queue.length }
+          }));
+        } catch (_) {}
+      }
+      return queue;
+    } finally {
+      refreshingKitchen = false;
+    }
   }
 
-  window.CheerKitchenPrep = Object.freeze({
-    resolveStation: resolveStation,
-    estimatePrepSeconds: estimatePrepSeconds,
-    inspectRecipeLots: inspectRecipeLots,
-    enqueueSale: enqueueSalePreparation,
-    advanceOrderStatus: advanceOrderStatus,
-    getQueue: loadPrepQueue
+  var api = Object.freeze({
+    STAGES: STAGES,
+    getQueue: readQueue,
+    enqueueSale: enqueueSale,
+    advanceStage: advanceStage,
+    refreshNow: refreshKitchenView
   });
+
+  if (root) {
+    root.CheerKitchenPrepModule = api;
+    root.LexWalletModules = root.LexWalletModules || {};
+    root.LexWalletModules.kitchenPrep = api;
+    if (typeof root.window === "object" && root.window) {
+      root.window.CheerKitchenPrepModule = api;
+      root.window.LexWalletModules = root.window.LexWalletModules || {};
+      root.window.LexWalletModules.kitchenPrep = api;
+    }
+    if (typeof root.addEventListener === "function") {
+      root.addEventListener("cheer:sale_validated", function (ev) {
+        var detail = ev && ev.detail ? ev.detail : {};
+        var saleObj = detail.sale || detail;
+        enqueueSale(saleObj, detail.items || saleObj.items);
+      }, { passive: true });
+    }
+  }
 })();
