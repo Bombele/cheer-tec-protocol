@@ -990,24 +990,32 @@
 
         function appendAuditEvent(category, detail) {
             const t = getActiveTenant();
+            if (!Array.isArray(t.auditEntries)) t.auditEntries = [];
             const stamp = formatNowDateTime();
             const prev = t.auditEntries.length > 0 ? t.auditEntries[0].hash : 'GENESIS';
-            t.auditEntries.unshift({
-                id: 'AUD-' + Date.now(),
+            const catStr = String(category || 'EVENT');
+            const detailStr = String(detail || '');
+            const isTestMode = catStr.toUpperCase().includes('TEST') || detailStr.toUpperCase().includes('TEST');
+            const mode = isTestMode ? 'test' : 'reel';
+            const actorEmail = (typeof sessionState !== "undefined" && sessionState && sessionState.email) ? sessionState.email : 'system';
+            const actorRole = (typeof sessionState !== "undefined" && sessionState && sessionState.role) ? sessionState.role : 'none';
+            const entryCore = {
+                id: 'AUD-' + Date.now() + '-' + String(t.auditEntries.length + 1),
                 at: stamp.full,
-                category,
-                detail,
-                hash: computeIntegrityHash(`${prev}|${stamp.full}|${category}|${detail}`)
-            });
-            t.auditEntries = t.auditEntries.slice(0, 150);
-            persistLocalOnly();
+                tenantId: t.id,
+                actorEmail,
+                actorRole,
+                mode,
+                category: catStr,
+                detail: detailStr,
+                prevHash: prev
+            };
+            const hash = computeIntegrityHash(JSON.stringify(entryCore));
+            t.auditEntries.unshift({ ...entryCore, hash });
+            if (t.auditEntries.length > 500) {
+                t.auditEntries = t.auditEntries.slice(0, 500);
+            }
         }
-
-        document.getElementById('pos-date-input').value = formatNowDateTime().date;
-        document.getElementById('badge-period').value = formatNowDateTime().month;
-        renderCatalog();
-        updateSyncBadge();
-        updateHeader();
 
         function hasHoldingPrivilege() {
             try {
@@ -1856,7 +1864,56 @@
             refreshOperationalViewsAfterMutation(false);
         }
 
-        function exportFullAuditBundle() { const t = getActiveTenant(); const d = document.getElementById('pos-date-input').value; const payload = { exported_at: formatNowDateTime().full, tenant: { id: t.id, name: t.name, kyc: t.kyc, fiscal: t.fiscal }, pnl_day: aggregateTransactions((t.transactions || []).filter(tx => tx.date === d)), costs: computeFinancialSnapshot(d), stocks: computeStockState(), invoices: t.invoices, hr_shifts: t.hrShifts, audit: t.auditEntries }; const blob = new Blob([JSON.stringify({ ...payload, integrity_hash: computeIntegrityHash(JSON.stringify(payload)) }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `lexwallet-${t.id}-audit.json`; a.click(); URL.revokeObjectURL(url); }
+        function computeUnitMetricsSummary(tenantObj, dateVal) {
+            const allTx = Array.isArray(tenantObj && tenantObj.transactions) ? tenantObj.transactions : [];
+            const realTx = allTx.filter(tx => tx && !tx.is_test && !tx.cancelled);
+            const testOrCancelledCount = allTx.length - realTx.length;
+            const totalUnits = realTx.reduce((sum, tx) => sum + (Array.isArray(tx.items) ? tx.items.reduce((s2, it) => s2 + Number(it.qty || 1), 0) : 0), 0);
+            const realHt = realTx.reduce((sum, tx) => sum + Number(tx.total_ht ?? tx.total_ttc ?? 0), 0);
+            const realCogs = realTx.reduce((sum, tx) => sum + Number(tx.cogs || 0), 0);
+            const grossMarginEur = Number((realHt - realCogs).toFixed(2));
+            const snap = typeof computeFinancialSnapshot === "function" ? computeFinancialSnapshot(dateVal) : null;
+            return {
+                real_tickets_count: realTx.length,
+                excluded_test_or_cancelled_count: testOrCancelledCount,
+                total_units_sold: totalUnits,
+                real_ca_net_ht: Number(realHt.toFixed(2)),
+                real_cogs_eur: Number(realCogs.toFixed(2)),
+                gross_margin_eur: grossMarginEur,
+                gross_margin_pct: realHt > 0 ? Number(((grossMarginEur / realHt) * 100).toFixed(2)) : 0,
+                avg_basket_ht: realTx.length > 0 ? Number((realHt / realTx.length).toFixed(2)) : 0,
+                rent_cap_enforced_pct: snap && snap.rates ? snap.rates.rentPct : 7
+            };
+        }
+
+        function exportFullAuditBundle() {
+            const t = getActiveTenant();
+            const d = (document.getElementById('pos-date-input') && document.getElementById('pos-date-input').value) || formatNowDateTime().date;
+            const payload = {
+                exported_at: formatNowDateTime().full,
+                governance_carrier: {
+                    carrier_name: 'Cheer Tec',
+                    legal_status: 'société en constitution',
+                    ip_status: 'inventaire et cession à formaliser',
+                    persistence_mode: getWorkerApiBase() ? 'hybrid_local_and_worker' : 'local_edge_audit_bundle'
+                },
+                tenant: { id: t.id, name: t.name, kyc: t.kyc, fiscal: t.fiscal },
+                unit_metrics: computeUnitMetricsSummary(t, d),
+                pnl_day: aggregateTransactions((t.transactions || []).filter(tx => tx.date === d)),
+                costs: computeFinancialSnapshot(d),
+                stocks: computeStockState(),
+                invoices: t.invoices,
+                hr_shifts: t.hrShifts,
+                audit: t.auditEntries
+            };
+            const blob = new Blob([JSON.stringify({ ...payload, integrity_hash: computeIntegrityHash(JSON.stringify(payload)) }, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `lexwallet-${t.id}-audit.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
         function exportBackupJson() { const t = getActiveTenant(); const blob = new Blob([JSON.stringify(t, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `lexwallet-${t.id}-backup.json`; a.click(); URL.revokeObjectURL(url); }
         window.updatePnL = updatePnL;
         window.updateStockView = updateStockView;
