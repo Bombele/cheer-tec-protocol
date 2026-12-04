@@ -958,12 +958,25 @@
   }
 
   var startedAt = Date.now();
-  var watchdog = setInterval(function () {
-    renderCaissePointZero();
-    if (Date.now() - startedAt >= WATCHDOG_MAX_MS) {
-      clearInterval(watchdog);
+  var watchdogCycles = 0;
+  var MAX_WATCHDOG_CYCLES = 7200;
+  var watchdog = (typeof setInterval === "function") ? setInterval(function () {
+    watchdogCycles += 1;
+    if (watchdogCycles > MAX_WATCHDOG_CYCLES) {
+      if (typeof clearInterval === "function") {
+        clearInterval(watchdog);
+      }
+      return;
     }
-  }, WATCHDOG_INTERVAL_MS);
+    try {
+      var host = document.getElementById("view-caisse");
+      if (!host || !isPosRouteActive()) return;
+      var rootEl = document.getElementById("caisse-point-zero-root");
+      if (!rootEl) {
+        renderCaissePointZero();
+      }
+    } catch (_) {}
+  }, 1500) : null;
 
   window.LexWalletModules = window.LexWalletModules || {};
   window.LexWalletModules.caisse = Object.freeze({
