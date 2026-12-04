@@ -24,8 +24,54 @@
     "fournisseurs": "/POS/fournisseurs",
     "tickets & qr": "/POS/tickets-qr",
     "fiscalité & api": "/POS/fiscalite-api",
+    "fiscalite & api": "/POS/fiscalite-api",
     "holding & kyc": "/POS/holding-kyc"
   });
+
+  var ROUTE_VIEW_MAP = Object.freeze({
+    "/pos/caisse": "view-caisse",
+    "/pos/pnl-z": "view-pnl",
+    "/pos/rapport-pnl-z": "view-pnl",
+    "/pos/pnl": "view-pnl",
+    "/pos/rapport": "view-pnl",
+    "/pos/couts": "view-costs",
+    "/pos/couts-tresorerie": "view-costs",
+    "/pos/charges": "view-costs",
+    "/pos/charges-fixes": "view-costs",
+    "/pos/factures": "view-invoices",
+    "/pos/factures-precompta": "view-invoices",
+    "/pos/paie-charges": "view-hr",
+    "/pos/rh-paie": "view-hr",
+    "/pos/paie": "view-hr",
+    "/pos/stocks-iot": "view-supply",
+    "/pos/stocks-iot-scanners": "view-supply",
+    "/pos/stocks": "view-supply",
+    "/pos/iot": "view-supply",
+    "/pos/fournisseurs": "view-suppliers",
+    "/pos/fournisseurs-recettes": "view-suppliers",
+    "/pos/tickets-qr": "view-history",
+    "/pos/historique-qr": "view-history",
+    "/pos/tickets": "view-history",
+    "/pos/historique": "view-history",
+    "/pos/fiscalite-api": "view-fiscal",
+    "/pos/parametres-fiscaux": "view-fiscal",
+    "/pos/fiscalite": "view-fiscal",
+    "/pos/holding-kyc": "view-holding",
+    "/pos/holding": "view-holding"
+  });
+
+  var ALL_MODULE_VIEWS = Object.freeze([
+    "view-holding",
+    "view-invoices",
+    "view-hr",
+    "view-caisse",
+    "view-pnl",
+    "view-costs",
+    "view-history",
+    "view-supply",
+    "view-suppliers",
+    "view-fiscal"
+  ]);
 
   function safeParse(raw) {
     if (!raw || typeof raw !== "string") return null;
@@ -71,8 +117,28 @@
       var hashIdx = s.indexOf("#");
       s = hashIdx !== -1 ? s.slice(hashIdx + 1) : "/POS";
     }
+    s = s.split("?")[0].trim();
     if (!s) return "/POS";
-    return s.charAt(0) === "/" ? s : "/" + s;
+    if (s.charAt(0) !== "/") s = "/" + s;
+    if (s.length > 1 && s.charAt(s.length - 1) === "/") s = s.slice(0, -1);
+    if (s.toLowerCase() === "/pos") return "/POS";
+    if (s.toLowerCase().indexOf("/pos/") === 0) {
+      return "/POS" + s.slice(4).toLowerCase();
+    }
+    return s;
+  }
+
+  function setNodeVisibility(id, visible, displayValue) {
+    if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
+    var el = document.getElementById(id);
+    if (!el) return;
+    if (visible) {
+      if (el.classList && typeof el.classList.remove === "function") el.classList.remove("hidden");
+      if (el.style) el.style.display = displayValue !== undefined ? displayValue : "block";
+    } else {
+      if (el.classList && typeof el.classList.add === "function") el.classList.add("hidden");
+      if (el.style) el.style.display = "none";
+    }
   }
 
   function applyBrandTitle(routePath) {
@@ -100,16 +166,24 @@
     syncingViews = true;
     try {
       var fns = [];
-      if (lowerRoute.indexOf("/pos/pnl") === 0 || lowerRoute.indexOf("/pos/rapport") === 0) {
+      if (lowerRoute.indexOf("/pos/holding") === 0) {
+        fns = ["renderHoldingConsole"];
+      } else if (lowerRoute.indexOf("/pos/pnl") === 0 || lowerRoute.indexOf("/pos/rapport") === 0) {
         fns = ["updatePnL", "updateHistory"];
-      } else if (lowerRoute.indexOf("/pos/stock") === 0 || lowerRoute.indexOf("/pos/iot") === 0 || lowerRoute.indexOf("/pos/fournisseur") === 0) {
-        fns = ["updateStockView"];
-      } else if (lowerRoute.indexOf("/pos/ticket") === 0 || lowerRoute.indexOf("/pos/historique") === 0) {
-        fns = ["updateHistory"];
       } else if (lowerRoute.indexOf("/pos/cout") === 0 || lowerRoute.indexOf("/pos/charge") === 0) {
         fns = ["updateCostsView", "updatePnL"];
-      } else {
-        fns = ["updatePnL", "updateStockView", "updateHistory"];
+      } else if (lowerRoute.indexOf("/pos/factur") === 0 || lowerRoute.indexOf("/pos/precompta") === 0) {
+        fns = ["renderInvoicesView"];
+      } else if (lowerRoute.indexOf("/pos/paie") === 0 || lowerRoute.indexOf("/pos/rh") === 0) {
+        fns = ["renderHrPayrollAndBadges"];
+      } else if (lowerRoute.indexOf("/pos/stock") === 0 || lowerRoute.indexOf("/pos/iot") === 0) {
+        fns = ["updateStockView", "renderIoTSensors"];
+      } else if (lowerRoute.indexOf("/pos/fournisseur") === 0 || lowerRoute.indexOf("/pos/recette") === 0) {
+        fns = ["updateStockView", "updateRecipesView"];
+      } else if (lowerRoute.indexOf("/pos/ticket") === 0 || lowerRoute.indexOf("/pos/historique") === 0) {
+        fns = ["updateHistory"];
+      } else if (lowerRoute.indexOf("/pos/fiscal") === 0 || lowerRoute.indexOf("/pos/parametre") === 0) {
+        fns = ["renderFiscalSummary"];
       }
 
       for (var i = 0; i < fns.length; i += 1) {
@@ -128,53 +202,37 @@
       var hiddenIds = [
         "view-caisse", "view-pos-hub", "view-holding", "view-invoices",
         "view-hr", "view-pnl", "view-costs", "view-history",
+        "view-supply", "view-suppliers", "view-fiscal",
         "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner",
         "caisse-point-zero-root"
       ];
       for (var i = 0; i < hiddenIds.length; i += 1) {
-        var el = document.getElementById(hiddenIds[i]);
-        if (el) {
-          el.classList.add("hidden");
-          el.style.display = "none";
-        }
+        setNodeVisibility(hiddenIds[i], false, "none");
       }
-      var homeEl = document.getElementById("view-home");
-      if (homeEl) {
-        homeEl.classList.remove("hidden");
-        homeEl.style.display = "";
-      }
+      setNodeVisibility("view-home", true, "");
       return;
     }
 
     var cleanRoute = normalizePath(routePath);
     var lower = cleanRoute.toLowerCase();
+    var isHub = lower === "/pos" || lower === "/pos/hub";
     var isCaisse = lower === "/pos/caisse" || lower.indexOf("/pos/caisse/") === 0;
+    var targetViewId = isHub ? null : (ROUTE_VIEW_MAP[lower] || null);
 
-    var homeView = document.getElementById("view-home");
-    if (homeView) {
-      homeView.classList.add("hidden");
-      homeView.style.display = "none";
-    }
+    setNodeVisibility("view-home", false, "none");
+    setNodeVisibility("pos-subnav", true, "");
+    setNodeVisibility("view-pos-hub", isHub, "block");
+    setNodeVisibility("pos-hub-panel", isHub, "block");
+    setNodeVisibility("caisse-point-zero-root", isCaisse, "block");
 
-    var viewCaisse = document.getElementById("view-caisse");
-    if (viewCaisse) {
-      viewCaisse.classList.toggle("hidden", !isCaisse);
-      viewCaisse.style.display = isCaisse ? "block" : "none";
-    }
-
-    var caisseRoot = document.getElementById("caisse-point-zero-root");
-    if (caisseRoot) {
-      caisseRoot.classList.toggle("hidden", !isCaisse);
-      caisseRoot.style.display = isCaisse ? "block" : "none";
-    }
-
-    var hubPanel = document.getElementById("pos-hub-panel");
-    if (hubPanel) {
-      hubPanel.classList.toggle("hidden", isCaisse);
+    for (var j = 0; j < ALL_MODULE_VIEWS.length; j += 1) {
+      var vid = ALL_MODULE_VIEWS[j];
+      var showThis = !isHub && vid === targetViewId;
+      setNodeVisibility(vid, showThis, "block");
     }
 
     var navCaisseBtn = document.getElementById("nav-btn-caisse");
-    if (navCaisseBtn) {
+    if (navCaisseBtn && navCaisseBtn.classList) {
       navCaisseBtn.classList.remove("hidden");
     }
 
