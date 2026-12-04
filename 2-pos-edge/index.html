@@ -1220,17 +1220,79 @@
 
 
         function syncActiveView(routePath = parseHashRoute()) {
-            try { const extSess = window.__LEXWALLET_ACTIVE_SESSION__ || JSON.parse(localStorage.getItem("lexwallet_session_v3") || "null"); if (extSess && extSess.authenticated === true && typeof sessionState !== "undefined") { sessionState.authenticated = true; sessionState.email = extSess.email || sessionState.email || "cbltec@proton.me"; sessionState.role = (extSess.role === "ADMIN_HOLDING" || extSess.role === "holding") ? "holding" : (extSess.role || "franchise"); } } catch (_) {}
-            const homeEl = document.getElementById("view-home"); const hubEl = document.getElementById("view-pos-hub"); const caisseEl = document.getElementById("view-caisse");
-            if (!sessionState || !sessionState.authenticated) { if (homeEl) { homeEl.classList.remove("hidden"); homeEl.style.display = ""; } if (hubEl) { hubEl.classList.add("hidden"); hubEl.style.display = "none"; } if (caisseEl) { caisseEl.classList.add("hidden"); caisseEl.style.display = "none"; } updateHeader(); return; }
+            try {
+                const extSess = window.__LEXWALLET_ACTIVE_SESSION__ || JSON.parse(localStorage.getItem("lexwallet_session_v3") || "null");
+                if (extSess && extSess.authenticated === true && typeof sessionState !== "undefined") {
+                    sessionState.authenticated = true;
+                    sessionState.email = extSess.email || sessionState.email || "cbltec@proton.me";
+                    sessionState.role = (extSess.role === "ADMIN_HOLDING" || extSess.role === "holding") ? "holding" : (extSess.role || "franchise");
+                }
+            } catch (_) {}
+
+            const allViews = [
+                "view-holding", "view-invoices", "view-hr", "view-caisse",
+                "view-pnl", "view-costs", "view-history", "view-supply",
+                "view-suppliers", "view-fiscal"
+            ];
+            const homeEl = document.getElementById("view-home");
+            const hubEl = document.getElementById("view-pos-hub");
+            const subnavEl = document.getElementById("pos-subnav");
+            const caisseRootEl = document.getElementById("caisse-point-zero-root");
+
+            if (!sessionState || !sessionState.authenticated) {
+                if (homeEl) { homeEl.classList.remove("hidden"); homeEl.style.display = ""; }
+                if (hubEl) { hubEl.classList.add("hidden"); hubEl.style.display = "none"; }
+                if (subnavEl) { subnavEl.classList.add("hidden"); subnavEl.style.display = "none"; }
+                if (caisseRootEl) { caisseRootEl.classList.add("hidden"); caisseRootEl.style.display = "none"; }
+                allViews.forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) { el.classList.add("hidden"); el.style.display = "none"; }
+                });
+                updateHeader();
+                return;
+            }
+
             if (homeEl) { homeEl.classList.add("hidden"); homeEl.style.display = "none"; }
-            if ((routePath || "").toLowerCase().startsWith("/pos/caisse")) { if (caisseEl) { caisseEl.classList.remove("hidden"); caisseEl.style.display = ""; } if (hubEl) { hubEl.classList.add("hidden"); hubEl.style.display = "none"; } } else { if (hubEl) { hubEl.classList.remove("hidden"); hubEl.style.display = ""; } if (caisseEl) { caisseEl.classList.add("hidden"); caisseEl.style.display = "none"; } }
-            if (!sessionState.authenticated) return;
+            if (subnavEl) { subnavEl.classList.remove("hidden"); subnavEl.style.display = ""; }
+
+            const lower = String(routePath || "").toLowerCase().split("?")[0];
+            const isHub = !lower || lower === "/" || lower === "/pos" || lower === "/pos/hub";
+            const isCaisse = lower === "/pos/caisse" || lower.startsWith("/pos/caisse/");
+
+            let targetViewId = null;
+            if (!isHub) {
+                if (isCaisse) targetViewId = "view-caisse";
+                else if (lower.startsWith("/pos/holding")) targetViewId = "view-holding";
+                else if (lower.startsWith("/pos/rapport") || lower.startsWith("/pos/pnl")) targetViewId = "view-pnl";
+                else if (lower.startsWith("/pos/couts") || lower.startsWith("/pos/tresorerie") || lower.startsWith("/pos/charges")) targetViewId = "view-costs";
+                else if (lower.startsWith("/pos/factures") || lower.startsWith("/pos/precompta")) targetViewId = "view-invoices";
+                else if (lower.startsWith("/pos/rh") || lower.startsWith("/pos/paie")) targetViewId = "view-hr";
+                else if (lower.startsWith("/pos/historique") || lower.startsWith("/pos/tickets")) targetViewId = "view-history";
+                else if (lower.startsWith("/pos/stocks") || lower.startsWith("/pos/iot") || lower.startsWith("/pos/scanner")) targetViewId = "view-supply";
+                else if (lower.startsWith("/pos/fournisseurs") || lower.startsWith("/pos/recettes")) targetViewId = "view-suppliers";
+                else if (lower.startsWith("/pos/parametres") || lower.startsWith("/pos/fiscal")) targetViewId = "view-fiscal";
+            }
+
+            if (hubEl) {
+                hubEl.classList.toggle("hidden", !isHub);
+                hubEl.style.display = isHub ? "block" : "none";
+            }
+            if (caisseRootEl) {
+                caisseRootEl.classList.toggle("hidden", !isCaisse);
+                caisseRootEl.style.display = isCaisse ? "block" : "none";
+            }
+            allViews.forEach(id => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                const show = !isHub && id === targetViewId;
+                el.classList.toggle("hidden", !show);
+                el.style.display = show ? "block" : "none";
+            });
+
             hydrateTenantInputs();
             updateHeader();
             updateCartUI();
 
-            const lower = (routePath || '').toLowerCase();
             if (lower.startsWith('/pos/holding')) renderHoldingConsole();
             else if (lower.startsWith('/pos/rapport') || lower.startsWith('/pos/pnl')) updatePnL();
             else if (lower.startsWith('/pos/couts') || lower.startsWith('/pos/tresorerie')) updateCostsView();
