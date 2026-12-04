@@ -386,16 +386,51 @@
       traceability: saleRecord.traceability
     });
 
-    window.dispatchEvent(new CustomEvent("cheer:sale_validated", {
-      detail: saleRecord
-    }));
+    var enrichedDetail = Object.assign({}, saleRecord, {
+        ticketId: saleRecord.id,
+        total: Number(totals.totalTtc || 0),
+        tax: Number(totals.vatAmount || 0),
+        cogs: Number(totals.cogsTotal || 0),
+        items: (saleRecord.items || []).map(function (it) {
+          var recipeMap = {};
+          if (Array.isArray(it.bom)) {
+            for (var bi = 0; bi < it.bom.length; bi += 1) {
+              var entry = it.bom[bi];
+              if (entry && entry.sku) {
+                recipeMap[String(entry.sku)] = Number(entry.qty || 0);
+              }
+            }
+          }
+          return Object.assign({}, it, { recipe: recipeMap });
+        })
+      });
+      window.dispatchEvent(new CustomEvent("cheer:sale_validated", {
+        detail: { sale: enrichedDetail, items: enrichedDetail.items }
+      }));
     try {
       var bridge = window.CheerPosBridgeState;
       if (bridge && typeof bridge.recordSale === "function") {
         var bridgeItems = (saleRecord.items || []).map(function (it) {
-          return { sku: it.sku, name: it.name, qty: Number(it.qty || 1), unitPrice: Number(it.ttc || 0), cogs: Number(it.cogs || 0) };
-        });
-        bridge.recordSale({ ticketId: saleRecord.id, total: Number(totals.totalTtc || 0), tax: Number(totals.vatAmount || 0), cogs: Number(totals.cogsTotal || 0), qrPayload: saleRecord.qr_payload, items: bridgeItems });
+            var recipeMap = {};
+            if (Array.isArray(it.bom)) {
+              for (var b = 0; b < it.bom.length; b += 1) {
+                var bomEntry = it.bom[b];
+                if (bomEntry && bomEntry.sku) {
+                  recipeMap[String(bomEntry.sku)] = Number(bomEntry.qty || 0);
+                }
+              }
+            }
+            return {
+              sku: it.sku,
+              name: it.name,
+              qty: Number(it.qty || 1),
+              unitPrice: Number(it.ttc || 0),
+              cogs: Number(it.cogs || 0),
+              bom: Array.isArray(it.bom) ? it.bom.slice() : [],
+              recipe: recipeMap
+            };
+          });
+          bridge.recordSale({ ticketId: saleRecord.id, total: Number(totals.totalTtc || 0), tax: Number(totals.vatAmount || 0), cogs: Number(totals.cogsTotal || 0), qrPayload: saleRecord.qr_payload, items: bridgeItems });
       }
     } catch (_bridgeErr) {}
     try {
@@ -480,7 +515,10 @@
   }
 
   function validateTicketNow() {
-    if (state.busy) return;
+      if (state.busy) return;
+      if (typeof window.LexWalletAuthSession === "object" && window.LexWalletAuthSession && typeof window.LexWalletAuthSession.isAuthenticated === "function") {
+        if (!window.LexWalletAuthSession.isAuthenticated()) return;
+      }
     if (!Array.isArray(state.cart) || state.cart.length === 0) {
       if (state.lastTicket) {
         state.checkoutOpen = true;
