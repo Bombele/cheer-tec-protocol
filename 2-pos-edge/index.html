@@ -806,13 +806,19 @@
                 if (!Array.isArray(parsed) || parsed.length === 0) return defaults;
                 const sanitized = parsed
                     .filter(item => item && typeof item === "object" && item.email)
-                    .map(item => ({
-                        email: String(item.email).trim().toLowerCase(),
-                        passHash: String(item.passHash || ""),
-                        role: item.role === "holding" ? "holding" : "tenant",
-                        tenantId: String(item.tenantId || "CHEER-FLAGSHIP-01"),
-                        label: String(item.label || item.email)
-                    }));
+                    .map(item => {
+                        const normEmail = String(item.email).trim().toLowerCase();
+                        const isAdmin = normEmail === adminEmail;
+                        const hasExplicitRotation = Boolean(item.passwordChanged === true && item.passHash);
+                        return {
+                            email: normEmail,
+                            passHash: (isAdmin && !hasExplicitRotation) ? defaults[0].passHash : String(item.passHash || ""),
+                            role: isAdmin ? "holding" : (item.role === "holding" ? "holding" : "tenant"),
+                            tenantId: String(item.tenantId || "CHEER-FLAGSHIP-01"),
+                            label: String(item.label || item.email),
+                            passwordChanged: hasExplicitRotation
+                        };
+                    });
                 if (!sanitized.some(c => c.email === adminEmail)) {
                     sanitized.unshift(defaults[0]);
                 }
