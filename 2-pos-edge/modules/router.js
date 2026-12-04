@@ -18,25 +18,56 @@
     "/pos/rapport": "/POS/pnl-z",
     "/pos/rapport-pnl-z": "/POS/pnl-z",
     "/pos/couts": "/POS/couts",
+    "/pos/couts-tresorerie": "/POS/couts",
     "/pos/charges": "/POS/couts",
     "/pos/charges-fixes": "/POS/couts",
     "/pos/factures": "/POS/factures",
+    "/pos/factures-precompta": "/POS/factures",
     "/pos/paie": "/POS/paie-charges",
     "/pos/paie-charges": "/POS/paie-charges",
+    "/pos/rh-paie": "/POS/paie-charges",
     "/pos/stocks": "/POS/stocks-iot",
     "/pos/iot": "/POS/stocks-iot",
     "/pos/stocks-iot": "/POS/stocks-iot",
     "/pos/stocks-iot-scanners": "/POS/stocks-iot",
     "/pos/fournisseurs": "/POS/fournisseurs",
+    "/pos/fournisseurs-recettes": "/POS/fournisseurs",
     "/pos/tickets": "/POS/tickets-qr",
     "/pos/tickets-qr": "/POS/tickets-qr",
     "/pos/historique": "/POS/tickets-qr",
     "/pos/historique-qr": "/POS/tickets-qr",
     "/pos/fiscalite": "/POS/fiscalite-api",
     "/pos/fiscalite-api": "/POS/fiscalite-api",
+    "/pos/parametres-fiscaux": "/POS/fiscalite-api",
     "/pos/holding": "/POS/holding-kyc",
     "/pos/holding-kyc": "/POS/holding-kyc"
   });
+
+  var ROUTE_VIEW_IDS = Object.freeze({
+    "/POS/caisse": "view-caisse",
+    "/POS/pnl-z": "view-pnl",
+    "/POS/couts": "view-costs",
+    "/POS/factures": "view-invoices",
+    "/POS/paie-charges": "view-hr",
+    "/POS/stocks-iot": "view-supply",
+    "/POS/fournisseurs": "view-suppliers",
+    "/POS/tickets-qr": "view-history",
+    "/POS/fiscalite-api": "view-fiscal",
+    "/POS/holding-kyc": "view-holding"
+  });
+
+  var ALL_MODULE_VIEW_IDS = Object.freeze([
+    "view-holding",
+    "view-invoices",
+    "view-hr",
+    "view-caisse",
+    "view-pnl",
+    "view-costs",
+    "view-history",
+    "view-supply",
+    "view-suppliers",
+    "view-fiscal"
+  ]);
 
   function safeParse(raw) {
     if (!raw || typeof raw !== "string") return null;
@@ -117,6 +148,7 @@
     var hiddenIds = [
       "view-caisse", "view-pos-hub", "view-holding", "view-invoices",
       "view-hr", "view-pnl", "view-costs", "view-history",
+      "view-supply", "view-suppliers", "view-fiscal",
       "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner",
       "caisse-point-zero-root"
     ];
@@ -129,10 +161,19 @@
   function applyAuthenticatedContainers(cleanRoute) {
     setElHidden("view-home", true, "none");
     setElHidden("pos-subnav", false, "");
+
+    var isHub = cleanRoute === "/POS";
     var isCaisse = cleanRoute === "/POS/caisse";
-    setElHidden("view-caisse", !isCaisse, isCaisse ? "block" : "none");
+    var targetViewId = ROUTE_VIEW_IDS[cleanRoute] || null;
+
+    setElHidden("view-pos-hub", !isHub, isHub ? "block" : "none");
     setElHidden("caisse-point-zero-root", !isCaisse, isCaisse ? "block" : "none");
-    setElHidden("view-pos-hub", isCaisse, !isCaisse ? "block" : "none");
+
+    for (var i = 0; i < ALL_MODULE_VIEW_IDS.length; i += 1) {
+      var vid = ALL_MODULE_VIEW_IDS[i];
+      var shouldShow = !isHub && vid === targetViewId;
+      setElHidden(vid, !shouldShow, shouldShow ? "block" : "none");
+    }
   }
 
   function renderRouteViews(routePath) {
