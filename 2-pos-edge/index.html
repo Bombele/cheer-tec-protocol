@@ -1987,6 +1987,8 @@
             const totalUnits = realTx.reduce((sum, tx) => sum + (Array.isArray(tx.items) ? tx.items.reduce((s2, it) => s2 + Number(it.qty || 1), 0) : 0), 0);
             const realHt = realTx.reduce((sum, tx) => sum + Number(tx.total_ht ?? tx.total_ttc ?? 0), 0);
             const realCogs = realTx.reduce((sum, tx) => sum + Number(tx.cogs || 0), 0);
+            const stockList = typeof computeStockState === "function" ? computeStockState() : [];
+            const wasteCostEur = Number(stockList.reduce((acc, s) => acc + Number(s.wasteCost || 0), 0).toFixed(2));
             const grossMarginEur = Number((realHt - realCogs).toFixed(2));
             const snap = typeof computeFinancialSnapshot === "function" ? computeFinancialSnapshot(dateVal) : null;
             return {
@@ -1995,16 +1997,102 @@
                 total_units_sold: totalUnits,
                 real_ca_net_ht: Number(realHt.toFixed(2)),
                 real_cogs_eur: Number(realCogs.toFixed(2)),
+                waste_cost_eur: wasteCostEur,
                 gross_margin_eur: grossMarginEur,
                 gross_margin_pct: realHt > 0 ? Number(((grossMarginEur / realHt) * 100).toFixed(2)) : 0,
                 avg_basket_ht: realTx.length > 0 ? Number((realHt / realTx.length).toFixed(2)) : 0,
+                avg_cogs_per_ticket: realTx.length > 0 ? Number((realCogs / realTx.length).toFixed(2)) : 0,
+                avg_gross_margin_per_ticket: realTx.length > 0 ? Number((grossMarginEur / realTx.length).toFixed(2)) : 0,
                 rent_cap_enforced_pct: snap && snap.rates ? snap.rates.rentPct : 7
             };
+        }
+
+        function buildAccountingLedgerRows(tenantObj, dateVal) {
+            const t = tenantObj && typeof tenantObj === "object" ? tenantObj : getActiveTenant();
+            const d = String(dateVal || (document.getElementById('pos-date-input') && document.getElementById('pos-date-input').value) || formatNowDateTime().date).slice(0, 10);
+            const snap = typeof computeFinancialSnapshot === "function" ? computeFinancialSnapshot(d) : null;
+            const metrics = computeUnitMetricsSummary(t, d);
+            const txRows = (Array.isArray(t.transactions) ? t.transactions : [])
+                .filter(tx => tx && !tx.is_test && !tx.cancelled)
+                .filter(tx => String(tx.date || tx.created_at || d).slice(0, 10) === d)
+                .map(tx => ({
+                    date: String(tx.date || tx.created_at || d).slice(0, 10),
+                    tenantId: String(t.id || ""),
+                    entryType: "SALE_TICKET",
+                    refId: String(tx.id || ""),
+                    saleType: String(tx.sale_type || "sur_place"),
+                    caNetHt: Number(tx.total_ht || 0).toFixed(2),
+                    vatEur: Number(tx.vat || 0).toFixed(2),
+                    caTtc: Number(tx.total_ttc || 0).toFixed(2),
+                    cogsEur: Number(tx.cogs || 0).toFixed(2),
+                    rentEur: "0.00",
+                    opexEur: "0.00",
+                    reservesEur: "0.00",
+                    netGainEur: Number(tx.gross_margin || 0).toFixed(2)
+                }));
+
+            const snapSummaryRow = snap ? [{
+                date: d,
+                tenantId: String(t.id || ""),
+                entryType: "PNL_SNAPSHOT",
+                refId: "SNAP-" + d,
+                saleType: String(snap.scope || "day"),
+                caNetHt: Number(snap.netHt || 0).toFixed(2),
+                vatEur: Number(snap.vat || 0).toFixed(2),
+                caTtc: Number(snap.ca || 0).toFixed(2),
+                cogsEur: Number(snap.cogs || 0).toFixed(2),
+                rentEur: Number(snap.rentEur || 0).toFixed(2),
+                opexEur: Number(snap.opex || 0).toFixed(2),
+                reservesEur: Number((Number(snap.taxReserveEur || 0) + Number(snap.capReserveEur || 0)).toFixed(2)),
+                netGainEur: Number(snap.netGain || 0).toFixed(2)
+            }] : [];
+
+            return {
+                date: d,
+                carrier: "Cheer Tec (société en constitution)",
+                unitMetrics: metrics,
+                rows: txRows.concat(snapSummaryRow)
+            };
+        }
+
+        function escapeCsvCell(val) {
+            const s = String(val ?? "");
+            if (/[;"\n\r]/.test(s)) {
+                return '"' + s.replace(/"/g, '""') + '"';
+            }
+            return s;
+        }
+
+        function exportAccountingCsv() {
+            const t = getActiveTenant();
+            const d = (document.getElementById('pos-date-input') && document.getElementById('pos-date-input').value) || formatNowDateTime().date;
+            const ledger = buildAccountingLedgerRows(t, d);
+            const headers = [
+                "date", "tenant_id", "entry_type", "ref_id", "mode_or_type",
+                "ca_net_ht", "vat_eur", "ca_ttc", "cogs_eur",
+                "rent_eur_cap_7pct", "opex_eur", "reserves_eur", "net_gain_eur"
+            ];
+            const lines = [headers.join(";")];
+            ledger.rows.forEach(r => {
+                lines.push([
+                    r.date, r.tenantId, r.entryType, r.refId, r.saleType,
+                    r.caNetHt, r.vatEur, r.caTtc, r.cogsEur,
+                    r.rentEur, r.opexEur, r.reservesEur, r.netGainEur
+                ].map(escapeCsvCell).join(";"));
+            });
+            const blob = new Blob([lines.join("\n")], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `lexwallet-${t.id}-compta-${d}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
         }
 
         function exportFullAuditBundle() {
             const t = getActiveTenant();
             const d = (document.getElementById('pos-date-input') && document.getElementById('pos-date-input').value) || formatNowDateTime().date;
+            const dayTx = (t.transactions || []).filter(tx => String(tx.date || tx.created_at || d).slice(0, 10) === d);
             const payload = {
                 exported_at: formatNowDateTime().full,
                 governance_carrier: {
@@ -2015,7 +2103,8 @@
                 },
                 tenant: { id: t.id, name: t.name, kyc: t.kyc, fiscal: t.fiscal },
                 unit_metrics: computeUnitMetricsSummary(t, d),
-                pnl_day: aggregateTransactions((t.transactions || []).filter(tx => tx.date === d)),
+                accounting_ledger: buildAccountingLedgerRows(t, d),
+                pnl_day: aggregateTransactions(dayTx),
                 costs: computeFinancialSnapshot(d),
                 stocks: computeStockState(),
                 invoices: t.invoices,
@@ -2031,6 +2120,8 @@
             URL.revokeObjectURL(url);
         }
         function exportBackupJson() { const t = getActiveTenant(); const blob = new Blob([JSON.stringify(t, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `lexwallet-${t.id}-backup.json`; a.click(); URL.revokeObjectURL(url); }
+        window.buildAccountingLedgerRows = buildAccountingLedgerRows;
+        window.exportAccountingCsv = exportAccountingCsv;
         window.updatePnL = updatePnL;
         window.updateStockView = updateStockView;
         window.updateHistory = updateHistory;
