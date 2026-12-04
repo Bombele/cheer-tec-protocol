@@ -875,10 +875,93 @@
             } catch (_) {}
         }
 
+        function sanitizeTenantForExternalSync(tenantObj) {
+            const t = tenantObj && typeof tenantObj === "object" ? tenantObj : {};
+            const cleanKyc = t.kyc && typeof t.kyc === "object"
+                ? {
+                    legalId: String(t.kyc.legalId || ""),
+                    kycStatus: String(t.kyc.kycStatus || "Non vérifié"),
+                    updatedAt: String(t.kyc.updatedAt || "")
+                }
+                : { legalId: "", kycStatus: "Non vérifié", updatedAt: "" };
+            const cleanTx = (Array.isArray(t.transactions) ? t.transactions : [])
+                .filter(tx => tx && !tx.is_test)
+                .slice(0, 250)
+                .map(tx => ({
+                    id: String(tx.id || ""),
+                    date: String(tx.date || ""),
+                    created_at: String(tx.created_at || ""),
+                    sale_type: String(tx.sale_type || "sur_place"),
+                    cancelled: Boolean(tx.cancelled),
+                    total_ht: Number(tx.total_ht || 0),
+                    vat: Number(tx.vat || 0),
+                    total_ttc: Number(tx.total_ttc || 0),
+                    cogs: Number(tx.cogs || 0),
+                    gross_margin: Number(tx.gross_margin || 0),
+                    itemsCount: Array.isArray(tx.items) ? tx.items.reduce((acc, it) => acc + Number(it.qty || 1), 0) : 0
+                }));
+            const cleanIngredients = (Array.isArray(t.ingredients) ? t.ingredients : []).map(ing => ({
+                id: String(ing.id || ""),
+                name: String(ing.name || ""),
+                unit: String(ing.unit || ""),
+                unitCost: Number(ing.unitCost || 0),
+                initialQty: Number(ing.initialQty || 0),
+                wasteQty: Number(ing.wasteQty || 0),
+                minThreshold: Number(ing.minThreshold || 0),
+                supplierId: String(ing.supplierId || ""),
+                lot: String(ing.lot || "")
+            }));
+
+            return {
+                id: String(t.id || ""),
+                name: String(t.name || ""),
+                accountType: String(t.accountType || "franchise"),
+                kyc: cleanKyc,
+                fiscal: t.fiscal && typeof t.fiscal === "object" ? { ...t.fiscal } : {},
+                costConfig: t.costConfig && typeof t.costConfig === "object" ? { ...t.costConfig } : {},
+                transactions: cleanTx,
+                ingredients: cleanIngredients,
+                suppliers: Array.isArray(t.suppliers) ? t.suppliers.slice(0, 100) : [],
+                validatedPOs: Array.isArray(t.validatedPOs) ? t.validatedPOs.slice(0, 100) : [],
+                auditEntries: Array.isArray(t.auditEntries) ? t.auditEntries.slice(0, 200) : []
+            };
+        }
+
+        function buildVerifiablePersistenceEnvelope(tenantId, sanitizedTenant, actorEmail) {
+            const sentAt = new Date().toISOString();
+            const envelopeCore = {
+                schema: "cheer-tec-persistence-v1",
+                carrier: "Cheer Tec (société en constitution)",
+                mode: "reel",
+                tenantId: String(tenantId || ""),
+                actor: String(actorEmail || "system"),
+                sent_at: sentAt,
+                tenant: sanitizedTenant
+            };
+            const payloadHash = typeof computeIntegrityHash === "function"
+                ? computeIntegrityHash(JSON.stringify(envelopeCore))
+                : String(sentAt.length);
+            return {
+                ...envelopeCore,
+                payload_hash: payloadHash
+            };
+        }
+
         function queueAndSyncTenant(tenantObj) {
             if (!tenantObj || !tenantObj.id) return;
+            const actorEmail = (typeof sessionState !== "undefined" && sessionState && sessionState.email) ? sessionState.email : 'system';
+            const minimized = sanitizeTenantForExternalSync(tenantObj);
+            const envelope = buildVerifiablePersistenceEnvelope(tenantObj.id, minimized, actorEmail);
             syncQueue = syncQueue.filter(item => item.tenantId !== tenantObj.id);
-            syncQueue.push({ tenantId: tenantObj.id, tenant: tenantObj, actorEmail: sessionState.email || 'system', queuedAt: Date.now() });
+            syncQueue.push({
+                tenantId: tenantObj.id,
+                tenant: tenantObj,
+                minimizedTenant: minimized,
+                envelope,
+                payloadHash: envelope.payload_hash,
+                actorEmail,
+                queuedAt: Date.now()
+            });
             persistLocalOnly();
             flushSyncQueue();
         }
@@ -886,29 +969,37 @@
         async function flushSyncQueue() {
             if (isSyncing) return;
             const base = getWorkerApiBase();
-            if (!base || syncQueue.length === 0) return;
+            if (!base) {
+                updateSyncBadge();
+                return;
+            }
             isSyncing = true;
             try {
                 while (syncQueue.length > 0) {
-                    const item = syncQueue[0];
-                    const controller = new AbortController();
-                    const timer = setTimeout(() => controller.abort(), 5000);
-                    try {
-                        const res = await fetch(`${base}/api/sync/${encodeURIComponent(item.tenantId)}`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ tenant: item.tenant, actorEmail: item.actorEmail }),
-                            signal: controller.signal
-                        });
-                        if (!res.ok) break;
-                        syncQueue.shift();
-                        persistLocalOnly();
-                    } catch (_) {
-                        break;
-                    }
+                    const current = syncQueue[0];
+                    const minimized = current.minimizedTenant || sanitizeTenantForExternalSync(current.tenant);
+                    const envelope = current.envelope || buildVerifiablePersistenceEnvelope(current.tenantId, minimized, current.actorEmail);
+                    const res = await fetch(`${base}/api/tenants/sync`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-Cheer-Payload-Hash': String(envelope.payload_hash || '')
+                        },
+                        body: JSON.stringify({
+                            tenantId: current.tenantId,
+                            tenant: minimized,
+                            envelope,
+                            actorEmail: current.actorEmail || 'system'
+                        })
+                    });
+                    if (!res.ok) break;
+                    syncQueue.shift();
+                    persistLocalOnly();
                 }
+            } catch (_) {
             } finally {
                 isSyncing = false;
+                updateSyncBadge();
             }
         }
 
