@@ -65,15 +65,39 @@
       ingredient_movements: Array.isArray(src.ingredient_movements) ? src.ingredient_movements.slice(0, MAX_ITEMS) : [],
       product_movements: Array.isArray(src.product_movements) ? src.product_movements.slice(0, MAX_ITEMS) : [],
       stock_movements: Array.isArray(src.stock_movements) ? src.stock_movements.slice(0, MAX_ITEMS) : [],
-      updated_at: String(src.updated_at || new Date().toISOString())
+      updated_at: String(src.updated_at || prev.updated_at || new Date().toISOString())
     };
+  }
+
+  function writeIfChanged(key, nextObj, currentRaw) {
+    try {
+      var serialized = JSON.stringify(nextObj);
+      if (typeof currentRaw === "string" && currentRaw === serialized) {
+        return false;
+      }
+      var currentParsed = safeParse(currentRaw);
+      if (currentParsed && typeof currentParsed === "object") {
+        var curComparable = Object.assign({}, currentParsed);
+        var nextComparable = Object.assign({}, nextObj);
+        delete curComparable.updated_at;
+        delete nextComparable.updated_at;
+        if (JSON.stringify(curComparable) === JSON.stringify(nextComparable)) {
+          return false;
+        }
+      }
+      window.localStorage.setItem(key, serialized);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   function syncStorageNow() {
     if (syncingStorage || typeof window === "undefined" || !window.localStorage) return null;
     syncingStorage = true;
     try {
-      var rawExisting = safeParse(window.localStorage.getItem(LEDGER_KEY));
+      var rawLedgerStr = window.localStorage.getItem(LEDGER_KEY);
+      var rawExisting = safeParse(rawLedgerStr);
       var ledger = null;
       if (window.CheerPosBridgeState && typeof window.CheerPosBridgeState.readLedger === "function") {
         ledger = normalizeLedger(window.CheerPosBridgeState.readLedger(), rawExisting);
@@ -84,12 +108,11 @@
       if (window.CheerPosBridgeState && typeof window.CheerPosBridgeState.writeLedger === "function") {
         window.CheerPosBridgeState.writeLedger(ledger);
       } else {
-        try {
-          window.localStorage.setItem(LEDGER_KEY, JSON.stringify(ledger));
-        } catch (_) {}
+        writeIfChanged(LEDGER_KEY, ledger, rawLedgerStr);
       }
 
-      var store = safeParse(window.localStorage.getItem(TENANT_STORE_KEY));
+      var rawStoreStr = window.localStorage.getItem(TENANT_STORE_KEY);
+      var store = safeParse(rawStoreStr);
       if (store && typeof store === "object") {
         var keys = Object.keys(store);
         for (var i = 0; i < keys.length; i += 1) {
@@ -98,9 +121,7 @@
             t.transactions = dedupById(t.transactions, MAX_ITEMS);
           }
         }
-        try {
-          window.localStorage.setItem(TENANT_STORE_KEY, JSON.stringify(store));
-        } catch (_) {}
+        writeIfChanged(TENANT_STORE_KEY, store, rawStoreStr);
       }
 
       return ledger;
