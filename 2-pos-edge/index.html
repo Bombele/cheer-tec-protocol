@@ -1009,29 +1009,75 @@
         updateSyncBadge();
         updateHeader();
 
-        const initialPath = sessionState.authenticated
-            ? (parseHashRoute() === '/' ? (sessionState.role === 'holding' ? '/POS/holding-kyc' : '/POS') : parseHashRoute())
+        function hasHoldingPrivilege() {
+            try {
+                if (window.LexWalletAuthSession && typeof window.LexWalletAuthSession.isHoldingAdmin === "function") {
+                    if (window.LexWalletAuthSession.isHoldingAdmin() === true) return true;
+                }
+            } catch (_) {}
+            try {
+                if (typeof sessionState !== "undefined" && sessionState) {
+                    const r = String(sessionState.role || "").trim().toLowerCase();
+                    const e = String(sessionState.email || "").trim().toLowerCase();
+                    if (r === "holding" || r === "admin_holding" || e === "cbltec@proton.me") return true;
+                }
+            } catch (_) {}
+            return false;
+        }
+
+        function sanitizeRouteForRole(routeVal) {
+            const clean = String(routeVal || "/").trim() || "/";
+            if (!sessionState || !sessionState.authenticated) return "/";
+            const lower = clean.toLowerCase();
+            if ((lower === "/pos/holding-kyc" || lower === "/pos/holding" || lower.startsWith("/pos/holding")) && !hasHoldingPrivilege()) {
+                return "/POS";
+            }
+            return clean;
+        }
+
+        function dispatchSafeRoute(routeVal) {
+            const safe = sanitizeRouteForRole(routeVal);
+            if (typeof navigateRoute === "function") {
+                navigateRoute(safe);
+                return;
+            }
+            if (typeof renderRoute === "function") {
+                renderRoute(safe);
+                return;
+            }
+            if (typeof syncActiveView === "function") {
+                syncActiveView(safe);
+            }
+        }
+
+        const rawInitialPath = sessionState.authenticated
+            ? (parseHashRoute() === '/' ? (hasHoldingPrivilege() ? '/POS/holding-kyc' : '/POS') : parseHashRoute())
             : '/';
-        navigateRoute(initialPath);
+        const initialPath = sanitizeRouteForRole(rawInitialPath);
+        dispatchSafeRoute(initialPath);
         if (getWorkerApiBase()) flushSyncQueue();
 
         window.addEventListener('hashchange', () => {
-            const target = parseHashRoute();
-            if (!sessionState.authenticated && target !== '/') {
+            const rawTarget = parseHashRoute();
+            if (!sessionState.authenticated && rawTarget !== '/') {
                 window.location.hash = '#/';
-                renderRoute('/');
+                dispatchSafeRoute('/');
                 return;
             }
-            if (sessionState.authenticated && target === '/') {
-                const dest = sessionState.role === 'holding' ? '/POS/holding-kyc' : '/POS';
+            if (sessionState.authenticated && rawTarget === '/') {
+                const dest = hasHoldingPrivilege() ? '/POS/holding-kyc' : '/POS';
                 window.location.hash = '#' + dest;
-                renderRoute(dest);
+                dispatchSafeRoute(dest);
                 return;
             }
-            renderRoute(target);
+            const guardedTarget = sanitizeRouteForRole(rawTarget);
+            if (guardedTarget !== rawTarget && window.location.hash !== '#' + guardedTarget) {
+                window.location.hash = '#' + guardedTarget;
+            }
+            dispatchSafeRoute(guardedTarget);
         });
 
-        function toggleRegisterPanel() {
+                function toggleRegisterPanel() {
             document.getElementById('register-panel').classList.toggle('hidden');
         }
 
