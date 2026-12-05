@@ -1602,17 +1602,40 @@
             const key = String(rawKey || "").trim();
             if (!key) return "";
             const list = Array.isArray(ingredientsList) ? ingredientsList : [];
-            const direct = list.find(i => String(i.id || "").trim() === key);
+            const direct = list.find(i => i && String(i.id || "").trim() === key);
             if (direct) return String(direct.id);
             const upperKey = key.toUpperCase();
-            const bySkuOrLot = list.find(i =>
-                String(i.id || "").toUpperCase() === upperKey ||
-                String(i.lot || "").toUpperCase().includes(upperKey)
+            const byIdOrLot = list.find(i =>
+                i && (
+                    String(i.id || "").toUpperCase() === upperKey ||
+                    String(i.lot || "").toUpperCase().includes(upperKey)
+                )
             );
-            if (bySkuOrLot) return String(bySkuOrLot.id);
-            const lowerKey = key.toLowerCase().replace(/^ing[-_]/, "");
-            const byName = list.find(i => String(i.name || "").toLowerCase().includes(lowerKey));
-            return byName ? String(byName.id) : key;
+            if (byIdOrLot) return String(byIdOrLot.id);
+
+            const keywordMap = {
+                "ING-PAIN": ["pain"],
+                "ING-BOEUF": ["viande", "boeuf", "bœuf", "steak"],
+                "ING-CHEDDAR": ["cheddar"],
+                "ING-SAUCE": ["sauce"],
+                "ING-SALADE": ["salade"],
+                "ING-BACON": ["bacon"],
+                "ING-TRUFFE": ["truffe"],
+                "ING-FRITES": ["frites", "pommes de terre"],
+                "ING-FROMAGE": ["fromage", "fromages"],
+                "ING-COLA": ["limonade", "cola", "boisson", "ice tea", "lemonade"],
+                "ING-JUICE": ["jus"],
+                "ING-WINE": ["vin"],
+                "ING-SPIRIT": ["spiritueux"]
+            };
+            const needles = keywordMap[upperKey] || [upperKey.toLowerCase().replace(/^ing[-_]/, "")];
+            for (let k = 0; k < needles.length; k += 1) {
+                const needle = needles[k];
+                if (!needle) continue;
+                const found = list.find(i => i && String(i.name || "").toLowerCase().includes(needle));
+                if (found) return String(found.id);
+            }
+            return key;
         }
 
         function getRecipeForItem(item) {
@@ -1699,50 +1722,104 @@
                 });
             });
 
-            return ingList.map(ing => {
+            const rows = ingList.map(ing => {
                 const id = String(ing.id || "");
-                const initialQty = Number(ing.initialQty || 0);
-                const wasteQty = Number(ing.wasteQty || 0);
-                const consumed = Number(consumedMap[id] || 0);
+                const initialQty = Number(ing.initialQty ?? 250);
+                const wasteQty = Number(ing.wasteQty ?? 0);
+                const minThreshold = Number(ing.minThreshold ?? 40);
+                const consumed = Number(consumedMap[id] ?? 0);
                 const currentQty = Number((initialQty - consumed - wasteQty).toFixed(2));
-                const unitCost = Number(ing.unitCost || 0);
+                const unitCost = Number(ing.unitCost ?? 1.5);
+                const lowStock = currentQty <= minThreshold;
                 return {
                     ...ing,
                     id,
-                    consumed,
+                    initialQty,
                     wasteQty,
+                    minThreshold,
+                    consumed,
+                    consumedQty: consumed,
                     currentQty,
                     wasteCost: Number((wasteQty * unitCost).toFixed(2)),
-                    lowStock: currentQty <= Number(ing.minThreshold || 0),
+                    lowStock,
+                    needsOrder: lowStock,
                     soldItems: soldItemCounts
                 };
             });
+            rows._soldItems = Object.keys(soldItemCounts).map(k => soldItemCounts[k]);
+            return rows;
         }
 
         function updateStockView() {
             const t = getActiveTenant();
             const stockRows = computeStockState();
-            const tbody = document.getElementById('stock-table-body');
-            const summaryEl = document.getElementById('stock-summary-line');
-            if (summaryEl) {
-                const realCount = (t.transactions || []).filter(tx => tx && !tx.is_test && !tx.cancelled).length;
-                const totalConsumed = stockRows.reduce((acc, r) => acc + Number(r.consumed || 0), 0);
-                summaryEl.innerText = `Base tickets réels : ${realCount} ticket(s) validé(s) • Consommation cumulée : -${totalConsumed.toFixed(2)} unités • Lignes stock : ${stockRows.length}`;
+            const validTickets = (Array.isArray(t.transactions) ? t.transactions : []).filter(tx => tx && !tx.is_test && !tx.cancelled);
+            const totalUnitsSold = validTickets.reduce((sum, tx) => sum + (Array.isArray(tx.items) ? tx.items : []).reduce((s2, l) => s2 + Number((l && l.qty) || 1), 0), 0);
+
+            const sumEl = document.getElementById('stock-tickets-summary') || document.getElementById('stock-summary-line');
+            if (sumEl) {
+                const soldPreview = Array.isArray(stockRows._soldItems) && stockRows._soldItems.length
+                    ? " : " + stockRows._soldItems.slice(0, 6).map(x => `${x.name} (x${x.qty})`).join(", ")
+                    : "";
+                sumEl.innerText = `Calcul réel sur ${validTickets.length} ticket(s) validé(s) (${totalUnitsSold} article(s) facturé(s)) • Plats, Sauces & Boissons inclus${soldPreview}`;
             }
-            if (!tbody) return;
-            tbody.innerHTML = stockRows.map(r => {
-                const deltaDisplay = r.consumed > 0 ? `-${r.consumed}` : "0";
-                const stockClass = r.lowStock ? "text-rose-400 font-bold" : "text-emerald-400 font-bold";
-                return `<tr class="border-b border-slate-800/80">
-                    <td class="p-2.5 font-semibold">${r.name || r.id} <span class="text-[10px] text-slate-400">(${r.id})</span></td>
-                    <td class="p-2.5 text-slate-300">${r.supplierId || "-"}</td>
-                    <td class="p-2.5 text-right font-mono">${Number(r.initialQty || 0).toFixed(0)}</td>
-                    <td class="p-2.5 text-right font-mono text-amber-300 font-bold">${deltaDisplay}</td>
-                    <td class="p-2.5 text-right font-mono text-slate-300">${Number(r.wasteQty || 0).toFixed(0)}</td>
-                    <td class="p-2.5 text-right font-mono ${stockClass}">${r.currentQty}</td>
-                    <td class="p-2.5 text-right font-mono text-slate-400">${Number(r.minThreshold || 0).toFixed(0)}</td>
-                </tr>`;
-            }).join('');
+
+            if (typeof renderSupplierPortfolioCheckboxes === "function") {
+                try {
+                    renderSupplierPortfolioCheckboxes(
+                        typeof editingSupplierId !== "undefined" && editingSupplierId
+                            ? (t.ingredients || []).filter(i => i.supplierId === editingSupplierId).map(i => i.id)
+                            : Array.from(document.querySelectorAll('.sup-ing-chk:checked')).map(el => el.value)
+                    );
+                } catch (_) {}
+            }
+
+            const stockBody = document.getElementById('stock-table-body');
+            if (stockBody) {
+                const suppliers = Array.isArray(t.suppliers) ? t.suppliers : [];
+                stockBody.innerHTML = stockRows.map(s => {
+                    const consumedVal = Number(s.consumed ?? s.consumedQty ?? 0);
+                    const deltaLabel = consumedVal > 0 ? `-${consumedVal}` : "0";
+                    const opts = suppliers.map(sup => `<option value="${sup.id}" ${sup.id === s.supplierId ? 'selected' : ''}>${sup.name}</option>`).join('');
+                    const supplierCell = suppliers.length
+                        ? `<select onchange="assignIngredientSupplier('${s.id}', this.value)" class="bg-slate-900 border border-slate-700 px-2 py-1 rounded text-sky-300 text-xs">${opts}</select>`
+                        : `<span class="text-slate-300 text-xs">${s.supplierId || "-"}</span>`;
+                    return `<tr class="border-b border-slate-800/80"><td class="p-3 font-bold">${s.name || s.id} <span class="text-[10px] text-slate-500">(${s.lot || s.id})</span></td><td class="p-3">${supplierCell}</td><td class="p-3 text-right font-mono"><input type="number" min="0" value="${Number(s.initialQty || 0)}" onchange="updateInitialStock('${s.id}', this.value)" class="w-20 bg-slate-900 border border-slate-700 px-2 py-1 rounded text-white text-right"/></td><td class="p-3 text-right font-mono text-amber-400 font-bold">${deltaLabel}</td><td class="p-3 text-right font-mono"><input type="number" min="0" value="${Number(s.wasteQty || 0)}" onchange="updateWasteQty('${s.id}', this.value)" class="w-16 bg-slate-900 border border-rose-900/70 px-2 py-1 rounded text-rose-300 text-right"/></td><td class="p-3 text-right font-mono font-bold ${s.lowStock ? 'text-rose-400' : 'text-emerald-400'}">${s.currentQty}</td><td class="p-3 text-right font-mono"><input type="number" min="0" value="${Number(s.minThreshold || 0)}" onchange="updateMinThreshold('${s.id}', this.value)" class="w-16 bg-slate-900 border border-slate-700 px-2 py-1 rounded text-slate-200 text-right"/></td></tr>`;
+                }).join('');
+            }
+
+            const portGrid = document.getElementById('suppliers-portfolio-grid');
+            if (portGrid) {
+                const suppliers = Array.isArray(t.suppliers) ? t.suppliers : [];
+                portGrid.innerHTML = suppliers.map(sup => {
+                    const items = stockRows.filter(i => i.supplierId === sup.id);
+                    return `<div class="bg-slate-900 border border-slate-800 p-3 rounded-xl flex flex-col justify-between space-y-2"><div><p class="font-bold text-sky-300 text-sm">${sup.name}</p><ul class="text-[11px] text-emerald-300 mt-1">${items.map(p => `<li>• ${p.name} (${p.currentQty})</li>`).join('')}</ul></div><div class="flex gap-2 pt-2 border-t border-slate-800"><button onclick="startEditSupplier('${sup.id}')" class="bg-slate-800 text-sky-300 px-2.5 py-1 rounded text-[11px] font-bold flex-1">Modifier</button><button onclick="deleteSupplier('${sup.id}')" class="bg-rose-950 text-rose-300 px-2.5 py-1 rounded text-[11px] font-bold">Supprimer</button></div></div>`;
+                }).join('');
+            }
+        }
+
+        function refreshOperationalViewsAfterMutation(persistFlag) {
+            const t = getActiveTenant();
+            if (persistFlag !== false && typeof persistLocalOnly === "function") {
+                try { persistLocalOnly(); } catch (_) {}
+            }
+            if (typeof updatePnL === "function") {
+                try { updatePnL(); } catch (_) {}
+            }
+            if (typeof updateStockView === "function") {
+                try { updateStockView(); } catch (_) {}
+            }
+            if (typeof updateHistory === "function") {
+                try { updateHistory(); } catch (_) {}
+            }
+            if (typeof updateCostsView === "function") {
+                try { updateCostsView(); } catch (_) {}
+            }
+            if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+                try {
+                    window.dispatchEvent(new CustomEvent("cheer:zero_point_mutated", { detail: { tenantId: t && t.id } }));
+                } catch (_) {}
+            }
         }
 
         function processScannedLot() { const t = getActiveTenant(); const code = (document.getElementById('scanner-code-input').value || '').trim().toUpperCase(); const addQty = Math.max(0, parseInt(document.getElementById('scanner-add-qty').value, 10) || 0); const m = t.ingredients.find(i => (i.lot || '').toUpperCase().startsWith(code) || (i.id || '').toUpperCase() === code); if (!m || addQty <= 0) return alert("Lot ou quantité invalide."); t.ingredients = t.ingredients.map(i => i.id === m.id ? { ...i, initialQty: Number(i.initialQty || 0) + addQty } : i); appendAuditEvent('STOCK_SCAN', `+${addQty} ${m.unit} sur ${m.name}`); queueAndSyncTenant(t); document.getElementById('scanner-code-input').value = ''; document.getElementById('scanner-feedback').innerText = `+${addQty} ${m.unit} sur ${m.name}`; updateStockView(); }
