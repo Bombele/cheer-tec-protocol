@@ -9,7 +9,7 @@ function jsonResponse(payload, status = 200) {
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization"
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Cheer-Payload-Hash"
     }
   });
 }
@@ -128,7 +128,134 @@ export default {
       return jsonResponse({ ok: true, tenant: tenantObj });
     }
 
-    const syncMatch = pathname.match(/^\/api\/sync\/([^/]+)$/);
+          if (request.method === "POST" && pathname === "/api/tenants/sync") {
+        const ct = String(request.headers.get("Content-Type") || "").toLowerCase();
+        if (!ct.includes("application/json")) {
+          return jsonResponse({ ok: false, error: "UNSUPPORTED_MEDIA_TYPE" }, 415);
+        }
+        const rawText = await request.text().catch(() => "");
+        if (!rawText || rawText.length > 524288) {
+          return jsonResponse({ ok: false, error: "PAYLOAD_TOO_LARGE_OR_EMPTY" }, 400);
+        }
+        let body = null;
+        try {
+          body = JSON.parse(rawText);
+        } catch (_) {
+          return jsonResponse({ ok: false, error: "INVALID_JSON" }, 400);
+        }
+
+        const envelope = body && body.envelope && typeof body.envelope === "object" ? body.envelope : null;
+        const tenantObj = body && body.tenant && typeof body.tenant === "object"
+          ? body.tenant
+          : (envelope && envelope.tenant && typeof envelope.tenant === "object" ? envelope.tenant : null);
+
+        const rootTenantId = String((body && body.tenantId) || "").trim();
+        const envTenantId = String((envelope && envelope.tenantId) || "").trim();
+        const objTenantId = String((tenantObj && tenantObj.id) || "").trim();
+        const tenantId = rootTenantId || envTenantId || objTenantId;
+
+        if (!tenantId || !tenantObj) {
+          return jsonResponse({ ok: false, error: "MISSING_TENANT_PAYLOAD" }, 400);
+        }
+        if ((rootTenantId && rootTenantId !== tenantId) || (envTenantId && envTenantId !== tenantId) || (objTenantId && objTenantId !== tenantId)) {
+          return jsonResponse({ ok: false, error: "TENANT_ID_MISMATCH" }, 400);
+        }
+        if (!envelope || envelope.schema !== "cheer-tec-persistence-v1" || envelope.mode !== "reel") {
+          return jsonResponse({ ok: false, error: "INVALID_ENVELOPE_SCHEMA_OR_MODE" }, 400);
+        }
+
+        const rentPct = Number(tenantObj.costConfig && tenantObj.costConfig.rentPct);
+        if (!Number.isFinite(rentPct) || rentPct < 0 || rentPct > 7) {
+          return jsonResponse({ ok: false, error: "RENT_CAP_VIOLATION_MAX_7PCT" }, 400);
+        }
+
+        const headerHash = String(request.headers.get("X-Cheer-Payload-Hash") || "").trim();
+        const envHash = String(envelope.payload_hash || "").trim();
+        if (!envHash || (headerHash && headerHash !== envHash)) {
+          return jsonResponse({ ok: false, error: "PAYLOAD_HASH_MISMATCH" }, 422);
+        }
+
+        await env.DB.prepare(
+          "CREATE TABLE IF NOT EXISTS pos_audit_chain (seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, tenant_id TEXT NOT NULL, admin_email TEXT NOT NULL, event_type TEXT NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL, payload_json TEXT NOT NULL)"
+        ).run();
+
+        const dupRow = await env.DB.prepare(
+          "SELECT seq, ts, hash FROM pos_audit_chain WHERE tenant_id = ?1 AND hash = ?2 LIMIT 1"
+        ).bind(tenantId, envHash).first();
+        if (dupRow) {
+          return jsonResponse({
+            ok: true,
+            tenantId,
+            payload_hash: envHash,
+            received_at: dupRow.ts,
+            deduplicated: true,
+            carrier: "Cheer Tec (société en constitution)"
+          }, 200);
+        }
+
+        const sanitizedTenant = {
+          id: tenantId,
+          name: String(tenantObj.name || tenantId),
+          accountType: String(tenantObj.accountType || "franchise"),
+          kyc: tenantObj.kyc && typeof tenantObj.kyc === "object"
+            ? {
+                legalId: String(tenantObj.kyc.legalId || ""),
+                kycStatus: String(tenantObj.kyc.kycStatus || "Non vérifié"),
+                updatedAt: String(tenantObj.kyc.updatedAt || "")
+              }
+            : { legalId: "", kycStatus: "Non vérifié", updatedAt: "" },
+          fiscal: tenantObj.fiscal && typeof tenantObj.fiscal === "object" ? tenantObj.fiscal : {},
+          costConfig: { ...(tenantObj.costConfig || {}), rentPct },
+          transactions: (Array.isArray(tenantObj.transactions) ? tenantObj.transactions : [])
+            .filter(tx => tx && !tx.is_test)
+            .slice(0, 200),
+          ingredients: Array.isArray(tenantObj.ingredients) ? tenantObj.ingredients.slice(0, 200) : [],
+          suppliers: Array.isArray(tenantObj.suppliers) ? tenantObj.suppliers.slice(0, 100) : [],
+          validatedPOs: Array.isArray(tenantObj.validatedPOs) ? tenantObj.validatedPOs.slice(0, 100) : [],
+          auditEntries: Array.isArray(tenantObj.auditEntries) ? tenantObj.auditEntries.slice(0, 150) : []
+        };
+
+        const nowIso = new Date().toISOString();
+        const actorEmail = String(envelope.actor || body.actorEmail || ADMIN_EMAIL).trim().toLowerCase();
+        const prevRow = await env.DB.prepare(
+          "SELECT hash FROM pos_audit_chain WHERE tenant_id = ?1 ORDER BY seq DESC LIMIT 1"
+        ).bind(tenantId).first();
+        const prevHash = prevRow && prevRow.hash ? String(prevRow.hash) : "GENESIS";
+
+        await env.DB.prepare(
+          "INSERT INTO tenants (tenant_id, payload_json, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(tenant_id) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at"
+        ).bind(tenantId, JSON.stringify(sanitizedTenant), nowIso).run();
+
+        await env.DB.prepare(
+          "INSERT INTO pos_audit_chain (ts, tenant_id, admin_email, event_type, prev_hash, hash, payload_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+        ).bind(
+          nowIso,
+          tenantId,
+          actorEmail,
+          "TENANT_SYNC_REEL",
+          prevHash,
+          envHash,
+          JSON.stringify({
+            schema: envelope.schema,
+            carrier: envelope.carrier || "Cheer Tec (société en constitution)",
+            mode: "reel",
+            sent_at: envelope.sent_at || nowIso,
+            received_at: nowIso,
+            payload_hash: envHash
+          })
+        ).run();
+
+        return jsonResponse({
+          ok: true,
+          tenantId,
+          payload_hash: envHash,
+          received_at: nowIso,
+          deduplicated: false,
+          carrier: "Cheer Tec (société en constitution)"
+        }, 200);
+      }
+
+      const syncMatch = pathname.match(/^\/api\/sync\/([^/]+)$/);
     if (request.method === "POST" && syncMatch) {
       const tenantId = decodeURIComponent(syncMatch[1]).trim();
       const body = await request.json().catch(() => ({}));
