@@ -2004,42 +2004,6 @@
             refreshOperationalViewsAfterMutation(false);
         }
 
-        function updateStockView() {
-            const t = getActiveTenant();
-            const st = computeStockState();
-            const validCount = (t.transactions || []).filter(tx => !tx.is_test && !tx.cancelled).length;
-            const totalUnitsSold = (t.transactions || []).filter(tx => !tx.is_test && !tx.cancelled).reduce((sum, tx) => sum + (tx.items || []).reduce((s2, l) => s2 + Number(l.qty || 0), 0), 0);
-            const sumEl = document.getElementById('stock-tickets-summary');
-            if (sumEl) {
-                sumEl.innerText = `Calcul réel sur ${validCount} ticket(s) validé(s) (${totalUnitsSold} article(s) facturé(s)) • Plats & Boissons inclus` + (st._soldItems && st._soldItems.length ? ` : ` + st._soldItems.slice(0, 6).map(x => `${x.name} (x${x.qty})`).join(", ") : "");
-            }
-
-            renderSupplierPortfolioCheckboxes(editingSupplierId ? t.ingredients.filter(i => i.supplierId === editingSupplierId).map(i => i.id) : Array.from(document.querySelectorAll('.sup-ing-chk:checked')).map(el => el.value));
-            const stockBody = document.getElementById('stock-table-body');
-            if (stockBody) {
-                stockBody.innerHTML = st.map(s => {
-                    const opts = (t.suppliers || []).map(sup => `<option value="${sup.id}" ${sup.id === s.supplierId ? 'selected' : ''}>${sup.name}</option>`).join('');
-                    return `<tr><td class="p-3 font-bold">${s.name} <span class="text-[10px] text-slate-500">(${s.lot})</span></td><td class="p-3"><select onchange="assignIngredientSupplier('${s.id}', this.value)" class="bg-slate-900 border border-slate-700 px-2 py-1 rounded text-sky-300 text-xs">${opts}</select></td><td class="p-3"><input type="number" min="0" value="${s.initialQty}" onchange="updateInitialStock('${s.id}', this.value)" class="w-20 bg-slate-900 border border-slate-700 px-2 py-1 rounded text-white text-right"/></td><td class="p-3 text-amber-400 font-bold">-${s.consumedQty}</td><td class="p-3"><input type="number" min="0" value="${s.wasteQty}" onchange="updateWasteQty('${s.id}', this.value)" class="w-16 bg-slate-900 border border-rose-900/70 px-2 py-1 rounded text-rose-300 text-right"/></td><td class="p-3 font-bold ${s.needsOrder ? 'text-rose-400' : 'text-emerald-400'}">${s.currentQty}</td><td class="p-3"><input type="number" min="0" value="${s.minThreshold}" onchange="updateMinThreshold('${s.id}', this.value)" class="w-16 bg-slate-900 border border-slate-700 px-2 py-1 rounded text-slate-200 text-right"/></td></tr>`;
-                }).join('');
-            }
-            const portGrid = document.getElementById('suppliers-portfolio-grid');
-            if (portGrid) {
-                portGrid.innerHTML = (t.suppliers || []).map(sup => {
-                    const items = st.filter(i => i.supplierId === sup.id);
-                    return `<div class="bg-slate-900 border border-slate-800 p-3 rounded-xl flex flex-col justify-between space-y-2"><div><p class="font-bold text-sky-300 text-sm">${sup.name}</p><ul class="text-[11px] text-emerald-300 mt-1">${items.map(p => `<li>• ${p.name} (${p.currentQty})</li>`).join('')}</ul></div><div class="flex gap-2 pt-2 border-t border-slate-800"><button onclick="startEditSupplier('${sup.id}')" class="bg-slate-800 text-sky-300 px-2.5 py-1 rounded text-[11px] font-bold flex-1">Modifier</button><button onclick="deleteSupplier('${sup.id}')" class="bg-rose-950 text-rose-300 px-2.5 py-1 rounded text-[11px] font-bold">Supprimer</button></div></div>`;
-                }).join('');
-            }
-            const poCards = (t.suppliers || []).map(sup => {
-                const needed = st.filter(i => i.supplierId === sup.id && i.needsOrder);
-                if (needed.length === 0) return '';
-                return `<div class="bg-slate-900 border border-amber-700/50 p-4 rounded-xl space-y-2"><div class="flex justify-between items-center"><p class="font-bold text-amber-300">${sup.name}</p><button onclick="openAdminModal('validate_po', '${sup.id}')" class="bg-emerald-600 text-white px-3 py-1.5 rounded font-bold text-xs">Valider Bon</button></div>${needed.map(n => `<p class="text-slate-300">• ${n.name} : +${n.suggestedQty}</p>`).join('')}</div>`;
-            }).filter(Boolean);
-            const sugEl = document.getElementById('suggested-po-container');
-            if (sugEl) sugEl.innerHTML = poCards.length === 0 ? '<p class="text-emerald-400">Stocks conformes.</p>' : poCards.join('');
-            const histPoEl = document.getElementById('validated-po-history');
-            if (histPoEl) histPoEl.innerHTML = (t.validatedPOs || []).slice(0, 5).map(po => `<p class="text-[11px] text-slate-300">• ${po.poId} — ${po.supplierName}</p>`).join('');
-        }
-
         function updateRecipesView() {
             const t = getActiveTenant();
             const sm = {};
