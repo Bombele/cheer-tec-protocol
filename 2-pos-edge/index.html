@@ -1798,6 +1798,94 @@
             }
         }
 
+        function updatePnL() {
+            const t = getActiveTenant();
+            const validTx = (Array.isArray(t.transactions) ? t.transactions : [])
+                .filter(tx => tx && !tx.is_test && !tx.cancelled);
+            const dateInput = document.getElementById('pnl-date-input') || document.getElementById('pos-date-input');
+            const fallbackDate = typeof formatNowDateTime === "function"
+                ? formatNowDateTime().date
+                : new Date().toISOString().slice(0, 10);
+            const selectedDate = String((dateInput && dateInput.value) || fallbackDate).slice(0, 10);
+            const dayTx = validTx.filter(tx => String(tx.date || tx.created_at || "").slice(0, 10) === selectedDate);
+            const effectiveTx = dayTx.length > 0 ? dayTx : validTx;
+
+            const agg = typeof aggregateTransactions === "function"
+                ? aggregateTransactions(effectiveTx)
+                : {
+                    active: effectiveTx,
+                    ca: effectiveTx.reduce((s, x) => s + Number(x.total_ttc || x.total || 0), 0),
+                    ht: effectiveTx.reduce((s, x) => s + Number(x.total_ht || x.subtotal_ht || 0), 0),
+                    vat: effectiveTx.reduce((s, x) => s + Number(x.vat || x.vat_amount || 0), 0)
+                };
+
+            const fmt = val => typeof fmtMoney === "function" ? fmtMoney(val) : Number(val || 0).toFixed(2);
+            const caEl = document.getElementById('pnl-ca');
+            const htEl = document.getElementById('pnl-ht');
+            const vatEl = document.getElementById('pnl-vat');
+            const dateLbl = document.getElementById('pnl-date-label');
+
+            if (caEl) caEl.innerText = fmt(agg.ca);
+            if (htEl) htEl.innerText = fmt(agg.ht);
+            if (vatEl) vatEl.innerText = fmt(agg.vat);
+            if (dateLbl) {
+                dateLbl.innerText = dayTx.length > 0
+                    ? `${selectedDate} (${dayTx.length} ticket(s) réel(s))`
+                    : `Cumul tickets réels (${validTx.length} ticket(s))`;
+            }
+
+            const bucketsBody = document.getElementById('pnl-buckets-body');
+            if (bucketsBody) {
+                const buckets = Object.create(null);
+                effectiveTx.forEach(tx => {
+                    const items = Array.isArray(tx.items) && tx.items.length > 0
+                        ? tx.items
+                        : [{ name: "Ticket", rubric: tx.sale_type || "vente", qty: 1, total_ht: tx.total_ht || 0, vat: tx.vat || 0, total_ttc: tx.total_ttc || 0 }];
+                    items.forEach(it => {
+                        const rub = String((it && (it.rubric || it.cat || it.sale_type)) || "Vente POS");
+                        const vatRate = String((it && it.vatRate) || (t.fiscal && t.fiscal.vatPlacePct) || "—");
+                        const key = `${rub}|${vatRate}`;
+                        if (!buckets[key]) buckets[key] = { rub, vatRate, ht: 0, vat: 0, ttc: 0 };
+                        const lineQty = Math.max(1, Number((it && it.qty) || 1));
+                        const lineTtc = Number((it && it.total_ttc) ?? ((Number((it && it.price) || 0) * lineQty) || 0));
+                        const lineHt = Number((it && it.total_ht) ?? (lineTtc / 1.12));
+                        const lineVat = Number((it && it.vat) ?? Math.max(0, lineTtc - lineHt));
+                        buckets[key].ht += lineHt;
+                        buckets[key].vat += lineVat;
+                        buckets[key].ttc += lineTtc;
+                    });
+                });
+                bucketsBody.innerHTML = Object.keys(buckets).map(k => {
+                    const b = buckets[k];
+                    return `<tr><td class="p-3">${b.rub}</td><td class="p-3">${b.vatRate}</td><td class="p-3">${fmt(b.ht)}</td><td class="p-3">${fmt(b.vat)}</td><td class="p-3">${fmt(b.ttc)}</td></tr>`;
+                }).join('');
+            }
+
+            const productsBody = document.getElementById('pnl-products-body');
+            if (productsBody) {
+                const prods = Object.create(null);
+                effectiveTx.forEach(tx => {
+                    const items = Array.isArray(tx.items) ? tx.items : [];
+                    items.forEach(it => {
+                        const name = String((it && (it.name || it.sku)) || "Article");
+                        const rub = String((it && (it.rubric || it.cat)) || "Carte");
+                        const key = `${name}|${rub}`;
+                        if (!prods[key]) prods[key] = { name, rub, qty: 0, ht: 0, ttc: 0 };
+                        const qty = Math.max(1, Number((it && it.qty) || 1));
+                        const ttc = Number((it && it.total_ttc) ?? ((Number((it && it.price) || 0) * qty) || 0));
+                        const ht = Number((it && it.total_ht) ?? (ttc / 1.12));
+                        prods[key].qty += qty;
+                        prods[key].ht += ht;
+                        prods[key].ttc += ttc;
+                    });
+                });
+                productsBody.innerHTML = Object.keys(prods).map(k => {
+                    const p = prods[k];
+                    return `<tr><td class="p-3">${p.name}</td><td class="p-3">${p.rub}</td><td class="p-3">${p.qty}</td><td class="p-3">${fmt(p.ht)}</td><td class="p-3">${fmt(p.ttc)}</td></tr>`;
+                }).join('');
+            }
+        }
+
         function refreshOperationalViewsAfterMutation(persistFlag) {
             const t = getActiveTenant();
             if (persistFlag !== false && typeof persistLocalOnly === "function") {
