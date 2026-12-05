@@ -1598,205 +1598,154 @@
         function saveCostConfig() { const t = getActiveTenant(); t.costConfig = { rentPct: Math.min(7, Math.max(0, parseFloat(document.getElementById('cfg-rent-pct').value) || 0)), royaltiesPct: Math.min(100, Math.max(0, parseFloat(document.getElementById('cfg-royalties-pct').value) || 0)), staffPct: Math.min(100, Math.max(0, parseFloat(document.getElementById('cfg-staff-pct').value) || 0)), maintPct: Math.min(100, Math.max(0, parseFloat(document.getElementById('cfg-maint-pct').value) || 0)), otherPct: Math.min(100, Math.max(0, parseFloat(document.getElementById('cfg-other-pct').value) || 0)), taxReservePct: Math.min(100, Math.max(0, parseFloat(document.getElementById('cfg-tax-reserve-pct').value) || 0)), capReservePct: Math.min(100, Math.max(0, parseFloat(document.getElementById('cfg-cap-reserve-pct').value) || 0)) }; queueAndSyncTenant(t); hydrateTenantInputs(); updateCostsView(); }
         function findCatalogItem(sku) { for (const c of CATALOG_CATEGORIES) { const f = c.items.find(i => i.sku === sku); if (f) return f; } return null; }
 
+        function resolveIngredientTargetId(rawKey, ingredientsList) {
+            const key = String(rawKey || "").trim();
+            if (!key) return "";
+            const list = Array.isArray(ingredientsList) ? ingredientsList : [];
+            const direct = list.find(i => String(i.id || "").trim() === key);
+            if (direct) return String(direct.id);
+            const upperKey = key.toUpperCase();
+            const bySkuOrLot = list.find(i =>
+                String(i.id || "").toUpperCase() === upperKey ||
+                String(i.lot || "").toUpperCase().includes(upperKey)
+            );
+            if (bySkuOrLot) return String(bySkuOrLot.id);
+            const lowerKey = key.toLowerCase().replace(/^ing[-_]/, "");
+            const byName = list.find(i => String(i.name || "").toLowerCase().includes(lowerKey));
+            return byName ? String(byName.id) : key;
+        }
+
         function getRecipeForItem(item) {
             if (!item) return {};
             if (item.recipe && typeof item.recipe === 'object' && Object.keys(item.recipe).length > 0) {
                 return item.recipe;
             }
-            const c = findCatalogItem(item.sku);
-            if (c && c.recipe) return c.recipe;
+            const c = typeof findCatalogItem === "function" ? findCatalogItem(item.sku) : null;
+            if (c && c.recipe && typeof c.recipe === 'object' && Object.keys(c.recipe).length > 0) {
+                return c.recipe;
+            }
             const nameLower = String(item.name || '').toLowerCase();
             if (nameLower.includes('truffle')) return { 'ING-PAIN': 1, 'ING-BOEUF': 1, 'ING-CHEDDAR': 2, 'ING-BACON': 2, 'ING-TRUFFE': 1, 'ING-SAUCE': 1 };
+            if (nameLower.includes('fish') || nameLower.includes('tartare') || nameLower.includes('sweet chili')) return { 'ING-PAIN': 1, 'ING-CHEDDAR': 1, 'ING-SAUCE': 1, 'ING-SALADE': 1 };
+            if (nameLower.includes('garlic')) return { 'ING-PAIN': 1, 'ING-CHEDDAR': 2, 'ING-BACON': 1 };
             if (nameLower.includes('burger') || nameLower.includes('hamburger')) return { 'ING-PAIN': 1, 'ING-BOEUF': 1, 'ING-CHEDDAR': 1, 'ING-SAUCE': 1, 'ING-SALADE': 1 };
-            if (nameLower.includes('frites') || nameLower.includes('box')) return { 'ING-FRITES': 1, 'ING-CHEDDAR': 1, 'ING-SAUCE': 1 };
+            if (nameLower.includes('pepito') || nameLower.includes('salchipapa') || nameLower.includes('bucket') || nameLower.includes('onion') || nameLower.includes('frites') || nameLower.includes('box')) return { 'ING-FRITES': 1, 'ING-CHEDDAR': 1, 'ING-SAUCE': 1 };
             if (nameLower.includes('fromage')) return { 'ING-FROMAGE': 1 };
-            if (nameLower.includes('limonade') || nameLower.includes('cola') || nameLower.includes('soft')) return { 'ING-COLA': 1 };
+            if (nameLower.includes('lemonade') || nameLower.includes('ice tea') || nameLower.includes('limonade') || nameLower.includes('cola') || nameLower.includes('soft')) return { 'ING-COLA': 1 };
             if (nameLower.includes('jus')) return { 'ING-JUICE': 1 };
-            if (nameLower.includes('vin')) return { 'ING-WINE': 1 };
+            if (nameLower.includes('vin') || nameLower.includes('rosé') || nameLower.includes('rose') || nameLower.includes('rouge') || nameLower.includes('blanc')) return { 'ING-WINE': 1 };
             if (nameLower.includes('spiritueux')) return { 'ING-SPIRIT': 1 };
             return {};
         }
 
         function computeStockState() {
             const t = getActiveTenant();
-            const consumedMap = {};
-            const soldItemCounts = {};
-            t.ingredients.forEach(ing => { consumedMap[ing.id] = 0; });
+            const ingList = Array.isArray(t.ingredients) ? t.ingredients : [];
+            const consumedMap = Object.create(null);
+            const soldItemCounts = Object.create(null);
+            ingList.forEach(ing => {
+                if (ing && ing.id) consumedMap[String(ing.id)] = 0;
+            });
 
-            const validTickets = (t.transactions || []).filter(tx => !tx.is_test && !tx.cancelled);
+            const seenTxIds = new Set();
+            const validTickets = (Array.isArray(t.transactions) ? t.transactions : []).filter(tx => {
+                if (!tx || tx.is_test || tx.cancelled) return false;
+                const txKey = String(tx.id || "").trim();
+                if (txKey) {
+                    if (seenTxIds.has(txKey)) return false;
+                    seenTxIds.add(txKey);
+                }
+                return true;
+            });
+
             validTickets.forEach(tx => {
-                (tx.items || []).forEach(line => {
+                const items = Array.isArray(tx.items) ? tx.items : [];
+                items.forEach(line => {
+                    if (!line) return;
                     const lineQty = Math.max(0, Number(line.qty || 1));
+                    if (lineQty <= 0) return;
+
                     const skuKey = String(line.sku || line.name || "ITEM").trim();
                     if (skuKey) {
                         if (!soldItemCounts[skuKey]) {
-                            soldItemCounts[skuKey] = { sku: line.sku || "", name: line.name || skuKey, cat: line.cat || line.rubric || "article", qty: 0 };
+                            soldItemCounts[skuKey] = {
+                                sku: line.sku || "",
+                                name: line.name || skuKey,
+                                cat: line.cat || line.rubric || "article",
+                                qty: 0
+                            };
                         }
                         soldItemCounts[skuKey].qty += lineQty;
                     }
 
                     const rec = getRecipeForItem(line);
-                    Object.keys(rec).forEach(ingId => {
-                        const qtyPerUnit = Number(rec[ingId] || 0);
-                        consumedMap[ingId] = (consumedMap[ingId] || 0) + (qtyPerUnit * lineQty);
+                    const recKeys = Object.keys(rec || {});
+                    recKeys.forEach(rawIngId => {
+                        const qtyPerUnit = Number(rec[rawIngId] || 0);
+                        if (qtyPerUnit <= 0) return;
+                        const targetId = resolveIngredientTargetId(rawIngId, ingList);
+                        consumedMap[targetId] = Number(((consumedMap[targetId] || 0) + (qtyPerUnit * lineQty)).toFixed(4));
                     });
 
                     if (Array.isArray(line.bom)) {
                         line.bom.forEach(b => {
                             if (!b || !b.sku) return;
                             const bQty = Number(b.qty || 0) * lineQty;
-                            consumedMap[b.sku] = (consumedMap[b.sku] || 0) + bQty;
+                            if (bQty <= 0) return;
+                            const targetBomId = resolveIngredientTargetId(b.sku, ingList);
+                            consumedMap[targetBomId] = Number(((consumedMap[targetBomId] || 0) + bQty).toFixed(4));
                         });
                     }
                 });
             });
 
-            try {
-                const rawLedger = window.localStorage ? (window.localStorage.getItem("cheer_pos_ledger_v163") || window.localStorage.getItem("cheer_pos_ledger_v159")) : null;
-                if (rawLedger) {
-                    const parsedLedger = JSON.parse(rawLedger);
-                    const movs = Array.isArray(parsedLedger && parsedLedger.stock_movements) ? parsedLedger.stock_movements : [];
-                    const seenTx = new Set(validTickets.map(tx => String(tx.id || "")));
-                    movs.forEach(m => {
-                        if (!m || !m.sku || seenTx.has(String(m.txId || m.ticket_id || ""))) return;
-                        const delta = Number(m.delta_qty || 0);
-                        if (delta < 0) {
-                            consumedMap[m.sku] = (consumedMap[m.sku] || 0) + Math.abs(delta);
-                        }
-                    });
-                }
-            } catch (_) {}
-
-            const rows = t.ingredients.map(ing => {
+            return ingList.map(ing => {
+                const id = String(ing.id || "");
                 const initialQty = Number(ing.initialQty || 0);
-                const consumedQty = Number(consumedMap[ing.id] || 0);
-                const wasteQty = Math.max(0, Number(ing.wasteQty || 0));
-                const currentQty = initialQty - consumedQty - wasteQty;
-                const minThreshold = Number(ing.minThreshold || 0);
-                const needsOrder = currentQty < minThreshold;
+                const wasteQty = Number(ing.wasteQty || 0);
+                const consumed = Number(consumedMap[id] || 0);
+                const currentQty = Number((initialQty - consumed - wasteQty).toFixed(2));
+                const unitCost = Number(ing.unitCost || 0);
                 return {
                     ...ing,
-                    initialQty,
-                    consumedQty,
+                    id,
+                    consumed,
                     wasteQty,
-                    wasteCost: wasteQty * Number(ing.unitCost || 0),
                     currentQty,
-                    minThreshold,
-                    needsOrder,
-                    suggestedQty: needsOrder ? Math.max(Number(ing.orderQty || 50), (minThreshold - currentQty) + Number(ing.orderQty || 50)) : 0
+                    wasteCost: Number((wasteQty * unitCost).toFixed(2)),
+                    lowStock: currentQty <= Number(ing.minThreshold || 0),
+                    soldItems: soldItemCounts
                 };
             });
-
-            rows._soldItems = Object.values(soldItemCounts).sort((a, b) => b.qty - a.qty);
-            return rows;
         }
 
-        function getVatRateForItem(item, st) { const t = getActiveTenant(); const pct = st === 'emporter' ? Number(t.fiscal.vatTakeoutPct || 0) : Number(t.fiscal.vatPlacePct || 0); return { rubricKey: item.baseGroup, rubricLabel: st === 'emporter' ? 'Emporter' : 'Sur Place', rate: pct / 100 }; }
-        function computeCartBreakdown(items, st, discPct, voucher) {
-            const rawHt = items.reduce((a, i) => a + (i.price_ht * i.qty), 0); const cogsTotal = items.reduce((a, i) => a + (i.unit_cogs * i.qty), 0);
-            const pctAmt = rawHt * (Math.min(100, Math.max(0, discPct)) / 100);
-            const vAmt = voucher ? (voucher.type === 'percent' ? (rawHt - pctAmt) * (voucher.value / 100) : Math.min(rawHt - pctAmt, voucher.value)) : 0;
-            const discountHt = Math.min(rawHt, pctAmt + vAmt); const netHt = Math.max(0, rawHt - discountHt); const ratio = rawHt > 0 ? netHt / rawHt : 1;
-            const buckets = {}; let totalVat = 0;
-            const lines = items.map(item => {
-                const lineNetHt = (item.price_ht * item.qty) * ratio; const { rubricKey, rubricLabel, rate } = getVatRateForItem(item, st);
-                const lineVat = lineNetHt * rate; totalVat += lineVat; const key = `${rubricKey}_${rate}`;
-                if (!buckets[key]) buckets[key] = { key, label: `${item.name} (${rubricLabel})`, rate, ht: 0, vat: 0, ttc: 0 };
-                buckets[key].ht += lineNetHt; buckets[key].vat += lineVat; buckets[key].ttc += lineNetHt + lineVat;
-                return { ...item, rubricLabel, vatRate: rate, lineNetHt, lineVat, lineTtc: lineNetHt + lineVat, lineCogs: item.unit_cogs * item.qty, lineMargin: lineNetHt - (item.unit_cogs * item.qty) };
-            });
-            return { rawHt, discountHt, netHt, totalVat, totalTtc: netHt + totalVat, cogsTotal, grossMargin: netHt - cogsTotal, buckets: Object.values(buckets), lines };
-        }
-        function renderCatalog() { document.getElementById('catalog-container').innerHTML = CATALOG_CATEGORIES.map(cat => `<div class="bg-slate-900 p-4 rounded-xl border border-slate-800"><h2 class="text-sm font-semibold text-sky-300 mb-3">${cat.title}</h2><div class="grid grid-cols-1 sm:grid-cols-2 gap-3">${cat.items.map(item => `<div class="bg-slate-950 p-3 rounded-lg border border-slate-800 flex flex-col justify-between"><div><h3 class="font-bold text-sm text-slate-100">${item.name}</h3><p class="text-[11px] text-slate-400">${item.desc}</p></div><div class="flex justify-between items-center mt-3 pt-2 border-t border-slate-900 text-xs"><div><span class="text-sky-400 font-mono font-bold">${item.price_ht.toFixed(2)} HT</span><span class="text-[10px] text-slate-500 block">COGS : ${item.unit_cogs.toFixed(2)}</span></div><button onclick="addToCart('${item.sku}')" class="bg-sky-600 hover:bg-sky-500 text-white px-3 py-1 rounded font-semibold">Ajouter</button></div></div>`).join('')}</div></div>`).join(''); }
-        function setSaleType(type) { saleType = type; document.getElementById('cart-mode-label').innerText = type === 'emporter' ? 'À Emporter' : 'Sur Place'; document.getElementById('btn-sur-place').className = type === 'sur_place' ? "px-3 py-1.5 rounded text-xs font-bold bg-sky-600 text-white transition" : "px-3 py-1.5 rounded text-xs font-bold bg-slate-800 text-slate-400 transition"; document.getElementById('btn-emporter').className = type === 'emporter' ? "px-3 py-1.5 rounded text-xs font-bold bg-amber-600 text-white transition" : "px-3 py-1.5 rounded text-xs font-bold bg-slate-800 text-slate-400 transition"; updateCartUI(); }
-        function setQuickDiscount(pct) { quickDiscountPercent = pct; [0, 5, 10].forEach(v => { document.getElementById('disc-btn-' + v).className = v === pct ? "py-1.5 rounded font-bold bg-sky-600 text-white" : "py-1.5 rounded font-bold bg-slate-800 text-slate-300"; }); updateCartUI(); }
-        function applyCoupon() { const code = (document.getElementById('coupon-input').value || '').trim().toUpperCase(); if (!code) return; if (VOUCHER_CODES[code]) activeVoucher = { code, ...VOUCHER_CODES[code] }; else { const m = code.match(/^BON(\d{1,2})$/); if (m) activeVoucher = { code, type: 'percent', value: Math.min(80, Math.max(1, parseInt(m[1], 10))), label: `Bon ${code}` }; else return alert("Code invalide."); } const el = document.getElementById('coupon-status'); el.innerText = `Actif : ${activeVoucher.label}`; el.classList.remove('hidden'); updateCartUI(); }
-        function clearCoupon() { activeVoucher = null; document.getElementById('coupon-input').value = ''; document.getElementById('coupon-status').classList.add('hidden'); updateCartUI(); }
-        function addToCart(sku) { const b = findCatalogItem(sku); if (!b) return; const ex = cart.find(i => i.sku === sku); if (ex) ex.qty += 1; else cart.push({ ...b, recipe: { ...(b.recipe || {}) }, qty: 1 }); updateCartUI(); }
-        function removeFromCart(idx) { cart.splice(idx, 1); updateCartUI(); }
-        function updateCartUI() {
-            const container = document.getElementById('cart-items-container'); const bd = computeCartBreakdown(cart, saleType, quickDiscountPercent, activeVoucher); const cnt = cart.reduce((a, i) => a + i.qty, 0);
-            document.getElementById('top-cart-count').innerText = String(cnt); document.getElementById('top-cart-total').innerText = fmtMoney(bd.totalTtc); document.getElementById('sticky-cart-count').innerText = String(cnt); document.getElementById('sticky-cart-total').innerText = `${fmtMoney(bd.totalTtc)} TTC`;
-            if (cart.length === 0) { container.innerHTML = '<p class="text-slate-500 text-center py-6">Panier vide.</p>'; document.getElementById('cart-ht').innerText = fmtMoney(0); document.getElementById('cart-vat').innerText = fmtMoney(0); document.getElementById('cart-total').innerText = fmtMoney(0); document.getElementById('discount-row').style.display = 'none'; return; }
-            container.innerHTML = bd.lines.map((l, idx) => `<div class="py-2 flex justify-between items-center gap-2"><div><p class="font-medium text-slate-200">${l.name}</p><p class="text-[10px] text-slate-400">Qté : ${l.qty} × ${l.price_ht.toFixed(2)}</p></div><div class="flex items-center gap-2"><span class="font-mono text-sky-300">${l.lineNetHt.toFixed(2)}</span><button onclick="removeFromCart(${idx})" class="text-rose-400 font-bold px-1">✕</button></div></div>`).join('');
-            document.getElementById('cart-ht').innerText = fmtMoney(bd.netHt); document.getElementById('discount-row').style.display = bd.discountHt > 0 ? 'flex' : 'none'; if (bd.discountHt > 0) document.getElementById('cart-discount').innerText = '-' + fmtMoney(bd.discountHt); document.getElementById('cart-vat').innerText = fmtMoney(bd.totalVat); document.getElementById('cart-total').innerText = fmtMoney(bd.totalTtc);
-        }
-        function refreshOperationalViewsAfterMutation(includeCosts) {
-            try { if (typeof updateStockView === "function") updateStockView(); } catch (_) {}
-            try { if (typeof updateRecipesView === "function") updateRecipesView(); } catch (_) {}
-            try { if (typeof updatePnL === "function") updatePnL(); } catch (_) {}
-            if (includeCosts) {
-                try { if (typeof updateCostsView === "function") updateCostsView(); } catch (_) {}
-            }
-        }
-
-        function checkout(isTest) {
-            if (!sessionState.authenticated || cart.length === 0) return;
+        function updateStockView() {
             const t = getActiveTenant();
-            if (!Array.isArray(t.transactions)) t.transactions = [];
-            const bd = computeCartBreakdown(cart, saleType, quickDiscountPercent, activeVoucher);
-            const stamp = formatNowDateTime();
-            const dateEl = document.getElementById("pos-date-input");
-            const txDate = (dateEl && dateEl.value) ? dateEl.value : stamp.date;
-            const tx = {
-                id: `${t.id}-TX-${Date.now()}`,
-                date: txDate,
-                time: stamp.time,
-                created_at: stamp.full,
-                is_test: Boolean(isTest),
-                cancelled: false,
-                sale_type: saleType,
-                quick_discount_pct: quickDiscountPercent,
-                voucher: activeVoucher ? { ...activeVoucher } : null,
-                discount_ht: Number(bd.discountHt.toFixed(2)),
-                total_ht: Number(bd.netHt.toFixed(2)),
-                vat: Number(bd.totalVat.toFixed(2)),
-                total_ttc: Number(bd.totalTtc.toFixed(2)),
-                cogs: Number(bd.cogsTotal.toFixed(2)),
-                gross_margin: Number(bd.grossMargin.toFixed(2)),
-                items: cart.map(i => ({ ...i, recipe: { ...(i.recipe || {}) } }))
-            };
-            t.transactions.unshift(tx);
-            appendAuditEvent(isTest ? 'TX_TEST' : 'TX_REAL', `${tx.id} • ${fmtMoney(tx.total_ttc)}`);
-            queueAndSyncTenant(t);
-            cart = []; quickDiscountPercent = 0; activeVoucher = null; setQuickDiscount(0); clearCoupon(); updateCartUI();
-            if (!isTest) {
-                refreshOperationalViewsAfterMutation(true);
+            const stockRows = computeStockState();
+            const tbody = document.getElementById('stock-table-body');
+            const summaryEl = document.getElementById('stock-summary-line');
+            if (summaryEl) {
+                const realCount = (t.transactions || []).filter(tx => tx && !tx.is_test && !tx.cancelled).length;
+                const totalConsumed = stockRows.reduce((acc, r) => acc + Number(r.consumed || 0), 0);
+                summaryEl.innerText = `Base tickets réels : ${realCount} ticket(s) validé(s) • Consommation cumulée : -${totalConsumed.toFixed(2)} unités • Lignes stock : ${stockRows.length}`;
             }
-            alert(isTest ? "Mode test enregistré (sans déduction de stock)." : `Vente validée : ${fmtMoney(tx.total_ttc)} — Stock, P&L et Coûts mis à jour.`);
+            if (!tbody) return;
+            tbody.innerHTML = stockRows.map(r => {
+                const deltaDisplay = r.consumed > 0 ? `-${r.consumed}` : "0";
+                const stockClass = r.lowStock ? "text-rose-400 font-bold" : "text-emerald-400 font-bold";
+                return `<tr class="border-b border-slate-800/80">
+                    <td class="p-2.5 font-semibold">${r.name || r.id} <span class="text-[10px] text-slate-400">(${r.id})</span></td>
+                    <td class="p-2.5 text-slate-300">${r.supplierId || "-"}</td>
+                    <td class="p-2.5 text-right font-mono">${Number(r.initialQty || 0).toFixed(0)}</td>
+                    <td class="p-2.5 text-right font-mono text-amber-300 font-bold">${deltaDisplay}</td>
+                    <td class="p-2.5 text-right font-mono text-slate-300">${Number(r.wasteQty || 0).toFixed(0)}</td>
+                    <td class="p-2.5 text-right font-mono ${stockClass}">${r.currentQty}</td>
+                    <td class="p-2.5 text-right font-mono text-slate-400">${Number(r.minThreshold || 0).toFixed(0)}</td>
+                </tr>`;
+            }).join('');
         }
-        function aggregateTransactions(txList) {
-            const active = txList.filter(t => !t.is_test && !t.cancelled); const ca = active.reduce((a, t) => a + t.total_ttc, 0); const ht = active.reduce((a, t) => a + t.total_ht, 0); const vat = active.reduce((a, t) => a + t.vat, 0);
-            const totalCogs = active.reduce((a, t) => a + t.cogs, 0) + computeStockState().reduce((a, s) => a + Number(s.wasteCost || 0), 0);
-            const buckets = {}; const prods = {};
-            active.forEach(tx => { const rc = computeCartBreakdown(tx.items || [], tx.sale_type || 'sur_place', tx.quick_discount_pct || 0, tx.voucher || null); rc.buckets.forEach(b => { if (!buckets[b.key]) buckets[b.key] = { label: b.label, rateLabel: `${(b.rate * 100).toFixed(1)}%`, ht: 0, vat: 0, ttc: 0 }; buckets[b.key].ht += b.ht; buckets[b.key].vat += b.vat; buckets[b.key].ttc += b.ttc; }); rc.lines.forEach(l => { if (!prods[l.sku]) prods[l.sku] = { sku: l.sku, name: l.name, rubricLabel: l.rubricLabel, qty: 0, ht: 0, ttc: 0 }; prods[l.sku].qty += l.qty; prods[l.sku].ht += l.lineNetHt; prods[l.sku].ttc += l.lineTtc; }); });
-            return { active, ca, ht, vat, totalCogs, buckets: Object.values(buckets), topProducts: Object.values(prods).sort((a, b) => b.qty - a.qty) };
-        }
-        function updatePnL() {
-                    const t = getActiveTenant();
-                    const dateEl = document.getElementById('pos-date-input');
-                    const d = (dateEl && dateEl.value) ? dateEl.value : new Date().toISOString().slice(0, 10);
-                    const labelEl = document.getElementById('pnl-date-label');
-                    if (labelEl) labelEl.innerText = `${d} • ${t.name}`;
-                    const allValid = (t.transactions || []).filter(tx => tx && !tx.is_test && !tx.cancelled).map(tx => ({
-                        ...tx,
-                        date: tx.date || String(tx.timestamp || tx.created_at || d).slice(0, 10)
-                    }));
-                    const byDate = allValid.filter(tx => tx.date === d);
-                    const sourceTx = byDate.length > 0 ? byDate : allValid;
-                    const data = aggregateTransactions(sourceTx);
-                    const caEl = document.getElementById('pnl-ca');
-                    const htEl = document.getElementById('pnl-ht');
-                    const vatEl = document.getElementById('pnl-vat');
-                    if (caEl) caEl.innerText = fmtMoney(data.ca);
-                    if (htEl) htEl.innerText = fmtMoney(data.ht);
-                    if (vatEl) vatEl.innerText = fmtMoney(data.vat);
-                    const bucketsBody = document.getElementById('pnl-buckets-body');
-                    if (bucketsBody) bucketsBody.innerHTML = data.buckets.length === 0 ? '<tr><td colspan="5" class="p-4 text-center text-slate-500">Aucune vente.</td></tr>' : data.buckets.map(b => `<tr><td class="p-3">${b.label}</td><td class="p-3 text-amber-300">${b.rateLabel}</td><td class="p-3">${fmtMoney(b.ht)}</td><td class="p-3">${fmtMoney(b.vat)}</td><td class="p-3 text-sky-400 font-bold">${fmtMoney(b.ttc)}</td></tr>`).join('');
-                    const productsBody = document.getElementById('pnl-products-body');
-                    if (productsBody) productsBody.innerHTML = data.topProducts.length === 0 ? '<tr><td colspan="5" class="p-4 text-center text-slate-500">Aucun produit.</td></tr>' : data.topProducts.map(p => `<tr><td class="p-3 font-bold">${p.name}</td><td class="p-3 text-slate-400">${p.rubricLabel}</td><td class="p-3 text-sky-300 font-bold">${p.qty}</td><td class="p-3">${fmtMoney(p.ht)}</td><td class="p-3 text-emerald-400 font-bold">${fmtMoney(p.ttc)}</td></tr>`).join('');
-                }
-                function processScannedLot() { const t = getActiveTenant(); const code = (document.getElementById('scanner-code-input').value || '').trim().toUpperCase(); const addQty = Math.max(0, parseInt(document.getElementById('scanner-add-qty').value, 10) || 0); const m = t.ingredients.find(i => (i.lot || '').toUpperCase().startsWith(code) || (i.id || '').toUpperCase() === code); if (!m || addQty <= 0) return alert("Lot ou quantité invalide."); t.ingredients = t.ingredients.map(i => i.id === m.id ? { ...i, initialQty: Number(i.initialQty || 0) + addQty } : i); appendAuditEvent('STOCK_SCAN', `+${addQty} ${m.unit} sur ${m.name}`); queueAndSyncTenant(t); document.getElementById('scanner-code-input').value = ''; document.getElementById('scanner-feedback').innerText = `+${addQty} ${m.unit} sur ${m.name}`; updateStockView(); }
+
+        function processScannedLot() { const t = getActiveTenant(); const code = (document.getElementById('scanner-code-input').value || '').trim().toUpperCase(); const addQty = Math.max(0, parseInt(document.getElementById('scanner-add-qty').value, 10) || 0); const m = t.ingredients.find(i => (i.lot || '').toUpperCase().startsWith(code) || (i.id || '').toUpperCase() === code); if (!m || addQty <= 0) return alert("Lot ou quantité invalide."); t.ingredients = t.ingredients.map(i => i.id === m.id ? { ...i, initialQty: Number(i.initialQty || 0) + addQty } : i); appendAuditEvent('STOCK_SCAN', `+${addQty} ${m.unit} sur ${m.name}`); queueAndSyncTenant(t); document.getElementById('scanner-code-input').value = ''; document.getElementById('scanner-feedback').innerText = `+${addQty} ${m.unit} sur ${m.name}`; updateStockView(); }
         function updateHistory() { const t = getActiveTenant(); const list = t.transactions || []; document.getElementById('history-container').innerHTML = list.length === 0 ? '<p class="text-slate-500 text-center py-8">Aucun ticket.</p>' : list.map((tx, idx) => `<div onclick="openTicketModal(${idx})" class="cursor-pointer p-3 rounded-lg border border-slate-800 bg-slate-950 hover:border-sky-500"><div class="flex justify-between font-bold text-sm"><span>${tx.id} ${tx.cancelled ? '(ANNULÉ)' : (tx.is_test ? '(TEST)' : '')}</span><span class="text-sky-400">${fmtMoney(tx.total_ttc)}</span></div><p class="text-[10px] text-slate-500">${tx.created_at}</p></div>`).join(''); }
         function buildQrSvg(payload) { const size = 21; const cells = Array.from({ length: size }, () => Array(size).fill(false)); const finder = (r0, c0) => { for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++) if (r0 + r < size && c0 + c < size) cells[r0 + r][c0 + c] = (r === 0 || r === 6 || c === 0 || c === 6) || (r >= 2 && r <= 4 && c >= 2 && c <= 4); }; finder(0, 0); finder(0, size - 7); finder(size - 7, 0); const h = parseInt(hashSecret(payload).slice(0, 8), 16); for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (!((r < 8 && c < 8) || (r < 8 && c >= size - 8) || (r >= size - 8 && c < 8))) cells[r][c] = (((h ^ Math.imul(r + 1, 73856093) ^ Math.imul(c + 1, 19349663)) >>> 0) % 2) === 0; const px = 5; const rects = []; for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (cells[r][c]) rects.push(`<rect x="${c * px}" y="${r * px}" width="${px}" height="${px}" fill="#0f172a"/>`); return `<svg width="${size * px}" height="${size * px}" viewBox="0 0 ${size * px} ${size * px}" xmlns="http://www.w3.org/2000/svg">${rects.join('')}</svg>`; }
         function openTicketModal(index) { const t = getActiveTenant(); selectedTicketIndex = index; const tx = t.transactions[index]; if (!tx) return; const bd = computeCartBreakdown(tx.items || [], tx.sale_type || 'sur_place', tx.quick_discount_pct || 0, tx.voucher || null); document.getElementById('modal-tx-id').innerText = tx.id; document.getElementById('modal-tx-meta').innerHTML = `<p>${t.name} • ${tx.created_at}</p>`; document.getElementById('modal-tx-items').innerHTML = bd.lines.map(l => `<div class="py-1 flex justify-between"><span>${l.name} (x${l.qty})</span><span>${l.lineNetHt.toFixed(2)}</span></div>`).join(''); document.getElementById('modal-tx-totals').innerHTML = `<div class="flex justify-between font-bold text-sky-400"><span>Total TTC :</span><span>${fmtMoney(bd.totalTtc)}</span></div>`; document.getElementById('modal-qr-container').innerHTML = buildQrSvg(`${tx.id}|${t.id}|${bd.totalTtc.toFixed(2)}`); document.getElementById('modal-qr-summary').innerText = `${t.id}/${tx.id}`; document.getElementById('ticket-modal').classList.remove('hidden'); }
