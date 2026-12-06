@@ -364,6 +364,15 @@
             <div id="sup-panel-stock" class="space-y-4">
                 <div class="flex flex-wrap gap-2"><button onclick="exportFullAuditBundle()" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-2 rounded font-bold">Export Audit JSON</button><button onclick="exportBackupJson()" class="bg-sky-700 hover:bg-sky-600 text-white px-3 py-2 rounded font-bold">Sauvegarde JSON</button><label class="bg-slate-800 hover:bg-slate-700 text-sky-300 px-3 py-2 rounded font-bold cursor-pointer">Import JSON<input type="file" accept=".json" onchange="importBackupJson(event)" class="hidden"/></label></div>
                 <div class="overflow-x-auto bg-slate-950 rounded-xl border border-slate-800"><table class="w-full text-left font-mono text-xs"><thead class="border-b border-slate-800 text-slate-400"><tr><th class="p-3">Ingrédient / Boisson</th><th class="p-3">Fournisseur</th><th class="p-3">Départ</th><th class="p-3">Consommé (Tickets)</th><th class="p-3">Casse</th><th class="p-3">Actuel</th><th class="p-3">Seuil Min</th></tr></thead><tbody id="stock-table-body" class="divide-y divide-slate-900"></tbody></table></div>
+                <div class="bg-slate-950 rounded-xl border border-slate-800 p-4 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-sm font-bold text-sky-300">Détail Automatique par Produit Caisse &amp; Ingrédients Consommés</h3>
+                            <p class="text-[11px] text-slate-400">Tous les produits de la caisse/catalogue avec ventilation ingrédient par ingrédient sur les tickets réels validés.</p>
+                        </div>
+                    </div>
+                    <div id="stock-products-breakdown" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+                </div>
             </div>
             <div id="sup-panel-iot" class="hidden space-y-4"><div class="flex justify-between items-center"><h3 class="text-sm font-bold text-amber-300">Capteurs IoT</h3><button onclick="simulateIoTTelemetry()" class="bg-sky-700 hover:bg-sky-600 text-white px-3 py-1.5 rounded font-bold">Actualiser</button></div><div id="iot-sensors-grid" class="grid grid-cols-1 md:grid-cols-3 gap-3"></div></div>
             <div id="sup-panel-scanner" class="hidden space-y-4"><h3 class="text-sm font-bold text-emerald-300">Scanner Lot</h3><div class="flex flex-col sm:flex-row gap-2"><input type="text" id="scanner-code-input" placeholder="Code lot (ex: LOT-CHED-1126)" class="bg-slate-950 border border-slate-700 px-3 py-2 rounded text-white flex-1"/><input type="number" min="0" id="scanner-add-qty" value="25" class="w-28 bg-slate-950 border border-slate-700 px-3 py-2 rounded text-white text-right"/><button onclick="processScannedLot()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded font-bold">Valider (+Stock)</button></div><p id="scanner-feedback" class="text-[11px] text-sky-300"></p></div>
@@ -1788,6 +1797,81 @@
                 }).join('');
             }
 
+            const prodBreakdownEl = document.getElementById('stock-products-breakdown');
+            if (prodBreakdownEl) {
+                const stockById = Object.create(null);
+                (Array.isArray(stockRows) ? stockRows : []).forEach(s => {
+                    if (s && s.id) stockById[String(s.id)] = s;
+                });
+
+                const soldByName = Object.create(null);
+                (Array.isArray(stockRows && stockRows._soldItems) ? stockRows._soldItems : []).forEach(x => {
+                    const key = String((x && (x.name || x.sku)) || "").trim().toLowerCase();
+                    if (!key) return;
+                    if (!soldByName[key]) {
+                        soldByName[key] = { name: x.name || x.sku, sku: x.sku || "", qty: 0 };
+                    }
+                    soldByName[key].qty += Number((x && x.qty) || 0);
+                });
+
+                const catalogItems = [];
+                if (Array.isArray(typeof CATALOG_CATEGORIES !== "undefined" ? CATALOG_CATEGORIES : null)) {
+                    CATALOG_CATEGORIES.forEach(cat => {
+                        (Array.isArray(cat && cat.items) ? cat.items : []).forEach(it => {
+                            if (it) catalogItems.push({ sku: it.sku || "", name: it.name || it.sku || "Article", cat: cat.title || it.baseGroup || "Carte" });
+                        });
+                    });
+                }
+
+                const seenProductKeys = new Set();
+                const allProductEntries = [];
+
+                Object.keys(soldByName).forEach(k => {
+                    const sItem = soldByName[k];
+                    seenProductKeys.add(k);
+                    allProductEntries.push({
+                        sku: sItem.sku,
+                        name: sItem.name,
+                        cat: "Ticket Caisse",
+                        soldQty: sItem.qty
+                    });
+                });
+
+                catalogItems.forEach(cItem => {
+                    const k = String(cItem.name || cItem.sku || "").trim().toLowerCase();
+                    if (!k || seenProductKeys.has(k)) return;
+                    seenProductKeys.add(k);
+                    allProductEntries.push({
+                        sku: cItem.sku,
+                        name: cItem.name,
+                        cat: cItem.cat,
+                        soldQty: 0
+                    });
+                });
+
+                prodBreakdownEl.innerHTML = allProductEntries.map(prod => {
+                    const rec = typeof getRecipeForItem === "function"
+                        ? getRecipeForItem({ sku: prod.sku, name: prod.name })
+                        : {};
+                    const recEntries = Object.entries(rec || {});
+                    const ingLines = recEntries.length > 0
+                        ? recEntries.map(([rawIngId, perUnit]) => {
+                            const unitQ = Number(perUnit || 0);
+                            const targetId = typeof resolveIngredientTargetId === "function"
+                                ? resolveIngredientTargetId(rawIngId, t.ingredients || [])
+                                : rawIngId;
+                            const stRow = stockById[targetId] || stockById[rawIngId] || null;
+                            const ingLabel = (stRow && stRow.name) || rawIngId;
+                            const consumedForProd = Number((unitQ * prod.soldQty).toFixed(2));
+                            const remainQty = stRow ? stRow.currentQty : "—";
+                            return `<li class="flex items-center justify-between text-[11px] py-0.5 border-b border-slate-900/80"><span class="text-slate-200">${ingLabel} <span class="text-slate-500">(${unitQ}/u)</span></span><span class="font-bold ${consumedForProd > 0 ? 'text-amber-300' : 'text-slate-400'}">-${consumedForProd} <span class="text-emerald-400 font-normal">(Reste: ${remainQty})</span></span></li>`;
+                        }).join('')
+                        : '<li class="text-[11px] text-slate-500">Aucune recette liée</li>';
+
+                    return `<div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3 space-y-2"><div class="flex items-center justify-between gap-2"><span class="font-bold text-slate-100 text-xs">${prod.name}</span><span class="px-2 py-0.5 rounded bg-slate-800 text-sky-300 text-[10px] font-bold">Vendu: ${prod.soldQty}</span></div><ul class="space-y-0.5">${ingLines}</ul></div>`;
+                }).join('');
+            }
+
             const portGrid = document.getElementById('suppliers-portfolio-grid');
             if (portGrid) {
                 const suppliers = Array.isArray(t.suppliers) ? t.suppliers : [];
@@ -1834,25 +1918,109 @@
                     : `Cumul tickets réels (${validTx.length} ticket(s))`;
             }
 
+            const defaultVatRate = Number((t.fiscal && (t.fiscal.vatPlacePct ?? t.fiscal.vat_rate ?? t.fiscal.vatRate)) ?? 12) || 12;
+            const vatDivisor = 1 + (defaultVatRate / 100);
+
+            function resolveTicketLinesWithAmounts(tx) {
+                const rawItems = Array.isArray(tx.items) && tx.items.length > 0
+                    ? tx.items
+                    : [{ name: "Ticket", rubric: tx.sale_type || "vente", qty: 1 }];
+
+                const txTtc = Number(tx.total_ttc ?? tx.total ?? 0);
+                const txHt = Number(tx.total_ht ?? (txTtc > 0 ? txTtc / vatDivisor : 0));
+                const txVat = Number(tx.vat ?? Math.max(0, txTtc - txHt));
+
+                const mapped = rawItems.map(it => {
+                    const qty = Math.max(1, Number((it && it.qty) || 1));
+                    const explicitTtc = it && it.total_ttc !== undefined && it.total_ttc !== null && Number(it.total_ttc) > 0
+                        ? Number(it.total_ttc)
+                        : null;
+                    const explicitHt = it && it.total_ht !== undefined && it.total_ht !== null && Number(it.total_ht) > 0
+                        ? Number(it.total_ht)
+                        : null;
+                    const unitPrice = Number((it && (it.price ?? it.unit_price ?? it.price_ttc ?? it.price_ht)) || 0);
+                    const catMatch = typeof findCatalogItem === "function"
+                        ? findCatalogItem((it && it.sku) || (it && it.name) || "")
+                        : null;
+                    const catUnitPrice = Number((catMatch && (catMatch.price_ttc ?? catMatch.price ?? catMatch.price_ht)) || 0);
+                    const weight = explicitTtc !== null
+                        ? explicitTtc
+                        : (explicitHt !== null
+                            ? explicitHt * vatDivisor
+                            : ((unitPrice > 0 ? unitPrice : catUnitPrice) * qty));
+
+                    return {
+                        raw: it || {},
+                        qty,
+                        explicitTtc,
+                        explicitHt,
+                        weight
+                    };
+                });
+
+                const totalWeight = mapped.reduce((acc, m) => acc + Math.max(0, m.weight), 0);
+                const fallbackQtySum = mapped.reduce((acc, m) => acc + m.qty, 0) || 1;
+
+                return mapped.map(m => {
+                    let lineTtc = 0;
+                    let lineHt = 0;
+                    let lineVat = 0;
+
+                    if (m.explicitTtc !== null) {
+                        lineTtc = m.explicitTtc;
+                        lineHt = m.explicitHt !== null ? m.explicitHt : (lineTtc / vatDivisor);
+                        lineVat = Math.max(0, lineTtc - lineHt);
+                    } else if (m.explicitHt !== null) {
+                        lineHt = m.explicitHt;
+                        lineVat = lineHt * (defaultVatRate / 100);
+                        lineTtc = lineHt + lineVat;
+                    } else if (totalWeight > 0 && txTtc > 0) {
+                        const share = m.weight / totalWeight;
+                        lineTtc = txTtc * share;
+                        lineHt = (txHt > 0 ? txHt : (txTtc / vatDivisor)) * share;
+                        lineVat = Math.max(0, lineTtc - lineHt);
+                    } else if (txTtc > 0) {
+                        const share = m.qty / fallbackQtySum;
+                        lineTtc = txTtc * share;
+                        lineHt = (txHt > 0 ? txHt : (txTtc / vatDivisor)) * share;
+                        lineVat = Math.max(0, lineTtc - lineHt);
+                    } else if (m.weight > 0) {
+                        lineTtc = m.weight;
+                        lineHt = lineTtc / vatDivisor;
+                        lineVat = Math.max(0, lineTtc - lineHt);
+                    }
+
+                    const it = m.raw;
+                    const catMatch = typeof findCatalogItem === "function"
+                        ? findCatalogItem((it && it.sku) || (it && it.name) || "")
+                        : null;
+                    const rub = String((it && (it.rubric || it.cat || it.category)) || (catMatch && (catMatch.rubric || catMatch.cat || catMatch.baseGroup)) || tx.sale_type || "Vente POS");
+                    const name = String((it && (it.name || it.sku)) || (catMatch && catMatch.name) || "Article");
+                    const vatRate = String((it && it.vatRate) || defaultVatRate);
+
+                    return {
+                        name,
+                        rub,
+                        vatRate,
+                        qty: m.qty,
+                        ht: Number(lineHt.toFixed(2)),
+                        vat: Number(lineVat.toFixed(2)),
+                        ttc: Number(lineTtc.toFixed(2))
+                    };
+                });
+            }
+
             const bucketsBody = document.getElementById('pnl-buckets-body');
             if (bucketsBody) {
                 const buckets = Object.create(null);
                 effectiveTx.forEach(tx => {
-                    const items = Array.isArray(tx.items) && tx.items.length > 0
-                        ? tx.items
-                        : [{ name: "Ticket", rubric: tx.sale_type || "vente", qty: 1, total_ht: tx.total_ht || 0, vat: tx.vat || 0, total_ttc: tx.total_ttc || 0 }];
-                    items.forEach(it => {
-                        const rub = String((it && (it.rubric || it.cat || it.sale_type)) || "Vente POS");
-                        const vatRate = String((it && it.vatRate) || (t.fiscal && t.fiscal.vatPlacePct) || "—");
-                        const key = `${rub}|${vatRate}`;
-                        if (!buckets[key]) buckets[key] = { rub, vatRate, ht: 0, vat: 0, ttc: 0 };
-                        const lineQty = Math.max(1, Number((it && it.qty) || 1));
-                        const lineTtc = Number((it && it.total_ttc) ?? ((Number((it && it.price) || 0) * lineQty) || 0));
-                        const lineHt = Number((it && it.total_ht) ?? (lineTtc / 1.12));
-                        const lineVat = Number((it && it.vat) ?? Math.max(0, lineTtc - lineHt));
-                        buckets[key].ht += lineHt;
-                        buckets[key].vat += lineVat;
-                        buckets[key].ttc += lineTtc;
+                    const resolvedLines = resolveTicketLinesWithAmounts(tx);
+                    resolvedLines.forEach(ln => {
+                        const key = `${ln.rub}|${ln.vatRate}`;
+                        if (!buckets[key]) buckets[key] = { rub: ln.rub, vatRate: ln.vatRate, ht: 0, vat: 0, ttc: 0 };
+                        buckets[key].ht += ln.ht;
+                        buckets[key].vat += ln.vat;
+                        buckets[key].ttc += ln.ttc;
                     });
                 });
                 bucketsBody.innerHTML = Object.keys(buckets).map(k => {
@@ -1865,18 +2033,13 @@
             if (productsBody) {
                 const prods = Object.create(null);
                 effectiveTx.forEach(tx => {
-                    const items = Array.isArray(tx.items) ? tx.items : [];
-                    items.forEach(it => {
-                        const name = String((it && (it.name || it.sku)) || "Article");
-                        const rub = String((it && (it.rubric || it.cat)) || "Carte");
-                        const key = `${name}|${rub}`;
-                        if (!prods[key]) prods[key] = { name, rub, qty: 0, ht: 0, ttc: 0 };
-                        const qty = Math.max(1, Number((it && it.qty) || 1));
-                        const ttc = Number((it && it.total_ttc) ?? ((Number((it && it.price) || 0) * qty) || 0));
-                        const ht = Number((it && it.total_ht) ?? (ttc / 1.12));
-                        prods[key].qty += qty;
-                        prods[key].ht += ht;
-                        prods[key].ttc += ttc;
+                    const resolvedLines = resolveTicketLinesWithAmounts(tx);
+                    resolvedLines.forEach(ln => {
+                        const key = `${ln.name}|${ln.rub}`;
+                        if (!prods[key]) prods[key] = { name: ln.name, rub: ln.rub, qty: 0, ht: 0, ttc: 0 };
+                        prods[key].qty += ln.qty;
+                        prods[key].ht += ln.ht;
+                        prods[key].ttc += ln.ttc;
                     });
                 });
                 productsBody.innerHTML = Object.keys(prods).map(k => {
