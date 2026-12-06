@@ -526,7 +526,7 @@
 
         function normalizeIngredientsWithBeverages(existingIngredients, stockQty = 250, tenantSuffix = '01') {
             const isPurgedGlobal = (typeof localStorage !== "undefined" && localStorage && localStorage.getItem("cheer_stock_purged_v1") === "1");
-            if (isPurgedGlobal && (!Array.isArray(rawList) || rawList.length === 0)) {
+            if (isPurgedGlobal && (!Array.isArray(existingIngredients) || existingIngredients.length === 0)) {
                 return [];
             }
 
