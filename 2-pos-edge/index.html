@@ -1815,15 +1815,22 @@
                     if (s.name) stockByLookup[String(s.name).trim().toLowerCase()] = s;
                 });
 
-                const soldByKey = Object.create(null);
+                const soldByName = Object.create(null);
+                const soldBySku = Object.create(null);
                 (Array.isArray(stockRows && stockRows._soldItems) ? stockRows._soldItems : []).forEach(x => {
-                    const rawName = String((x && (x.name || x.sku)) || "").trim();
-                    const key = rawName.toLowerCase();
-                    if (!key) return;
-                    if (!soldByKey[key]) {
-                        soldByKey[key] = { name: rawName, sku: String((x && x.sku) || ""), qty: 0 };
+                    if (!x) return;
+                    const rawName = String(x.name || x.sku || "").trim();
+                    const rawSku = String(x.sku || "").trim();
+                    const qty = Number(x.qty || 0);
+                    if (qty <= 0) return;
+                    if (rawName) {
+                        const nKey = rawName.toLowerCase();
+                        soldByName[nKey] = (soldByName[nKey] || 0) + qty;
                     }
-                    soldByKey[key].qty += Number((x && x.qty) || 0);
+                    if (rawSku) {
+                        const sKey = rawSku.toLowerCase();
+                        soldBySku[sKey] = (soldBySku[sKey] || 0) + qty;
+                    }
                 });
 
                 const seenProductKeys = new Set();
@@ -1834,28 +1841,18 @@
                         (Array.isArray(cat && cat.items) ? cat.items : []).forEach(it => {
                             if (!it) return;
                             const name = String(it.name || it.sku || "").trim();
-                            const key = name.toLowerCase();
+                            const sku = String(it.sku || "").trim();
+                            const key = (sku || name).toLowerCase();
                             if (!key || seenProductKeys.has(key)) return;
                             seenProductKeys.add(key);
                             displayProducts.push({
-                                sku: String(it.sku || ""),
+                                sku,
                                 name,
                                 recipe: it.recipe || null
                             });
                         });
                     });
                 }
-
-                Object.keys(soldByKey).forEach(key => {
-                    if (!seenProductKeys.has(key) && soldByKey[key].qty > 0) {
-                        seenProductKeys.add(key);
-                        displayProducts.push({
-                            sku: soldByKey[key].sku || "",
-                            name: soldByKey[key].name,
-                            recipe: null
-                        });
-                    }
-                });
 
                 const tenantRecipes = (t && t.recipes && typeof t.recipes === "object") ? t.recipes : {};
 
@@ -1874,7 +1871,7 @@
                     return null;
                 }
 
-                function normalizeEntries(rawRecipe, soldQty, fallbackIngId) {
+                function normalizeRecipeEntries(rawRecipe) {
                     const out = [];
                     if (Array.isArray(rawRecipe)) {
                         rawRecipe.forEach(r => {
@@ -1889,33 +1886,21 @@
                             if (ref) out.push({ ref: String(ref), label: "", unitQty });
                         });
                     }
-                    if (out.length === 0 && soldQty > 0) {
-                        const consumedRows = stockList.filter(s => Number(s && (s.consumed ?? s.consumedQty ?? 0)) > 0);
-                        if (consumedRows.length > 0) {
-                            consumedRows.forEach(s => {
-                                const cVal = Number(s.consumed ?? s.consumedQty ?? 0) || 1;
-                                out.push({
-                                    ref: String(s.id || s.name),
-                                    label: String(s.name || s.id),
-                                    unitQty: Number((cVal / soldQty).toFixed(2)) || 1
-                                });
-                            });
-                        } else if (fallbackIngId) {
-                            out.push({ ref: String(fallbackIngId), label: "", unitQty: 1 });
-                        }
-                    }
                     return out;
                 }
 
-                const defaultIngId = stockList[0] && stockList[0].id ? String(stockList[0].id) : "";
-
                 prodBreakdownEl.innerHTML = displayProducts.map(prod => {
                     const pKey = prod.name.toLowerCase();
-                    const soldQty = Number((soldByKey[pKey] && soldByKey[pKey].qty) || 0);
+                    const sKey = prod.sku.toLowerCase();
+                    const soldQty = Number(
+                        (sKey && soldBySku[sKey] !== undefined ? soldBySku[sKey] : 0)
+                        || (pKey && soldByName[pKey] !== undefined ? soldByName[pKey] : 0)
+                        || 0
+                    );
                     const rawRec = prod.recipe
-                        || (tenantRecipes[prod.sku] !== undefined ? tenantRecipes[prod.sku] : null)
-                        || (tenantRecipes[prod.name] !== undefined ? tenantRecipes[prod.name] : null);
-                    const entries = normalizeEntries(rawRec, soldQty, defaultIngId);
+                        || (prod.sku && tenantRecipes[prod.sku] !== undefined ? tenantRecipes[prod.sku] : null)
+                        || (prod.name && tenantRecipes[prod.name] !== undefined ? tenantRecipes[prod.name] : null);
+                    const entries = normalizeRecipeEntries(rawRec);
 
                     const ingHtml = entries.length > 0
                         ? `<ul class="space-y-0.5">${entries.map(entry => {
