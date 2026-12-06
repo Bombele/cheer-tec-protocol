@@ -1808,81 +1808,72 @@
                     if (s && s.id) stockById[String(s.id)] = s;
                 });
 
-                const soldByName = Object.create(null);
+                const soldByKey = Object.create(null);
                 (Array.isArray(stockRows && stockRows._soldItems) ? stockRows._soldItems : []).forEach(x => {
-                    const key = String((x && (x.name || x.sku)) || "").trim().toLowerCase();
+                    const rawName = String((x && (x.name || x.sku)) || "").trim();
+                    const key = rawName.toLowerCase();
                     if (!key) return;
-                    if (!soldByName[key]) {
-                        soldByName[key] = { name: x.name || x.sku, sku: x.sku || "", qty: 0 };
+                    if (!soldByKey[key]) {
+                        soldByKey[key] = { name: rawName, sku: String((x && x.sku) || ""), qty: 0 };
                     }
-                    soldByName[key].qty += Number((x && x.qty) || 0);
+                    soldByKey[key].qty += Number((x && x.qty) || 0);
                 });
 
-                const catalogItems = [];
+                const seenProductKeys = new Set();
+                const displayProducts = [];
+
                 if (Array.isArray(typeof CATALOG_CATEGORIES !== "undefined" ? CATALOG_CATEGORIES : null)) {
                     CATALOG_CATEGORIES.forEach(cat => {
                         (Array.isArray(cat && cat.items) ? cat.items : []).forEach(it => {
-                            if (it) catalogItems.push({ sku: it.sku || "", name: it.name || it.sku || "Article", cat: cat.title || it.baseGroup || "Carte" });
+                            if (!it) return;
+                            const name = String(it.name || it.sku || "").trim();
+                            const key = name.toLowerCase();
+                            if (!key || seenProductKeys.has(key)) return;
+                            seenProductKeys.add(key);
+                            displayProducts.push({
+                                sku: String(it.sku || ""),
+                                name,
+                                cat: String((cat && cat.title) || it.baseGroup || "Carte")
+                            });
                         });
                     });
                 }
 
-                const seenProductKeys = new Set();
-                const allProductEntries = [];
-
-                Object.keys(soldByName).forEach(k => {
-                    const sItem = soldByName[k];
-                    seenProductKeys.add(k);
-                    allProductEntries.push({
-                        sku: sItem.sku,
-                        name: sItem.name,
-                        cat: "Ticket Caisse",
-                        soldQty: sItem.qty
-                    });
+                Object.keys(soldByKey).forEach(key => {
+                    if (!seenProductKeys.has(key) && soldByKey[key].qty > 0) {
+                        seenProductKeys.add(key);
+                        displayProducts.push({
+                            sku: soldByKey[key].sku || "",
+                            name: soldByKey[key].name,
+                            cat: "Vente POS"
+                        });
+                    }
                 });
 
-                catalogItems.forEach(cItem => {
-                    const k = String(cItem.name || cItem.sku || "").trim().toLowerCase();
-                    if (!k || seenProductKeys.has(k)) return;
-                    seenProductKeys.add(k);
-                    allProductEntries.push({
-                        sku: cItem.sku,
-                        name: cItem.name,
-                        cat: cItem.cat,
-                        soldQty: 0
-                    });
-                });
+                const recipes = (t && t.recipes && typeof t.recipes === "object") ? t.recipes : {};
 
-                prodBreakdownEl.innerHTML = allProductEntries.map(prod => {
-                    const rec = typeof getRecipeForItem === "function"
-                        ? getRecipeForItem({ sku: prod.sku, name: prod.name })
-                        : {};
-                    const recEntries = Object.entries(rec || {});
-                    const ingLines = recEntries.length > 0
-                        ? recEntries.map(([rawIngId, perUnit]) => {
-                            const unitQ = Number(perUnit || 0);
-                            const targetId = typeof resolveIngredientTargetId === "function"
-                                ? resolveIngredientTargetId(rawIngId, t.ingredients || [])
-                                : rawIngId;
-                            const stRow = stockById[targetId] || stockById[rawIngId] || null;
-                            const ingLabel = (stRow && stRow.name) || rawIngId;
-                            const consumedForProd = Number((unitQ * prod.soldQty).toFixed(2));
-                            const remainQty = stRow ? stRow.currentQty : "—";
-                            return `<li class="flex items-center justify-between text-[11px] py-0.5 border-b border-slate-900/80"><span class="text-slate-200">${ingLabel} <span class="text-slate-500">(${unitQ}/u)</span></span><span class="font-bold ${consumedForProd > 0 ? 'text-amber-300' : 'text-slate-400'}">${consumedForProd > 0 ? `-${consumedForProd}` : '0'} <span class="text-emerald-400 font-normal">(Reste: ${remainQty})</span></span></li>`;
-                        }).join('')
-                        : '<li class="text-[11px] text-slate-500">Aucune recette liée</li>';
+                prodBreakdownEl.innerHTML = displayProducts.map(prod => {
+                    const pKey = prod.name.toLowerCase();
+                    const soldQty = Number((soldByKey[pKey] && soldByKey[pKey].qty) || 0);
+                    const recipeList = Array.isArray(recipes[prod.sku])
+                        ? recipes[prod.sku]
+                        : (Array.isArray(recipes[prod.name]) ? recipes[prod.name] : []);
 
-                    return `<div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3 space-y-2"><div class="flex items-center justify-between gap-2"><span class="font-bold text-slate-100 text-xs">${prod.name}</span><span class="px-2 py-0.5 rounded bg-slate-800 text-sky-300 text-[10px] font-bold">Vendu: ${prod.soldQty}</span></div><ul class="space-y-0.5">${ingLines}</ul></div>`;
-                }).join('');
-            }
+                    const ingHtml = recipeList.length > 0
+                        ? `<ul class="space-y-0.5">${recipeList.map(r => {
+                            const ingId = String((r && (r.ingredientId || r.id)) || "");
+                            const ingName = String((stockById[ingId] && stockById[ingId].name) || (r && r.name) || ingId || "Ingrédient");
+                            const unitQty = Number((r && (r.qty ?? r.perUnit ?? 1)) || 1);
+                            const consumedForProd = soldQty > 0 ? Number((soldQty * unitQty).toFixed(2)) : 0;
+                            const remainQty = stockById[ingId] ? Number(stockById[ingId].currentQty ?? 0) : 0;
+                            const deltaCls = consumedForProd > 0 ? "text-amber-300" : "text-slate-400";
+                            const deltaTxt = consumedForProd > 0 ? `-${consumedForProd}` : "0";
+                            return `<li class="flex items-center justify-between text-[11px] py-0.5 border-b border-slate-900/80"><span class="text-slate-200">${ingName} <span class="text-slate-500">(${unitQty}/u)</span></span><span class="font-bold ${deltaCls}">${deltaTxt} <span class="text-emerald-400 font-normal">(Reste: ${remainQty})</span></span></li>`;
+                        }).join("")}</ul>`
+                        : `<p class="text-[11px] text-slate-500 italic">Aucune recette liée</p>`;
 
-            const portGrid = document.getElementById('suppliers-portfolio-grid');
-            if (portGrid) {
-                const suppliers = Array.isArray(t.suppliers) ? t.suppliers : [];
-                portGrid.innerHTML = suppliers.map(sup => {
-                    const items = stockRows.filter(i => i.supplierId === sup.id);
-                    return `<div class="bg-slate-900 border border-slate-800 p-3 rounded-xl flex flex-col justify-between space-y-2"><div><p class="font-bold text-sky-300 text-sm">${sup.name}</p><ul class="text-[11px] text-emerald-300 mt-1">${items.map(p => `<li>• ${p.name} (${p.currentQty})</li>`).join('')}</ul></div><div class="flex gap-2 pt-2 border-t border-slate-800"><button onclick="startEditSupplier('${sup.id}')" class="bg-slate-800 text-sky-300 px-2.5 py-1 rounded text-[11px] font-bold flex-1">Modifier</button><button onclick="deleteSupplier('${sup.id}')" class="bg-rose-950 text-rose-300 px-2.5 py-1 rounded text-[11px] font-bold">Supprimer</button></div></div>`;
-                }).join('');
+                    return `<div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3 space-y-2"><div class="flex items-center justify-between gap-2"><span class="font-bold text-slate-100 text-xs">${prod.name}</span><span class="px-2 py-0.5 rounded bg-slate-800 text-sky-300 text-[10px] font-bold">Vendu: ${soldQty}</span></div>${ingHtml}</div>`;
+                }).join("");
             }
         }
 
