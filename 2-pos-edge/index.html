@@ -2123,7 +2123,19 @@
                         return { name: (it && (it.name || it.sku)) || "Article", qty, lineNetHt: ht, lineVat: Math.max(0, ttc - ht), lineTtc: ttc };
                     }),
                     totalTtc: Number(tx.total_ttc || tx.total || 0)
-                }; document.getElementById('modal-tx-id').innerText = tx.id; document.getElementById('modal-tx-meta').innerHTML = `<p>${t.name} • ${tx.created_at}</p>`; document.getElementById('modal-tx-items').innerHTML = bd.lines.map(l => `<div class="py-1 flex justify-between"><span>${l.name} (x${l.qty})</span><span>${l.lineNetHt.toFixed(2)}</span></div>`).join(''); document.getElementById('modal-tx-totals').innerHTML = `<div class="flex justify-between font-bold text-sky-400"><span>Total TTC :</span><span>${fmtMoney(bd.totalTtc)}</span></div>`; document.getElementById('modal-qr-container').innerHTML = buildQrSvg(`${tx.id}|${t.id}|${bd.totalTtc.toFixed(2)}`); document.getElementById('modal-qr-summary').innerText = `${t.id}/${tx.id}`; document.getElementById('ticket-modal').classList.remove('hidden'); }
+                }; document.getElementById('modal-tx-id').innerText = tx.id; document.getElementById('modal-tx-meta').innerHTML = `<p>${t.name} • ${tx.created_at}</p>`; const rawLines = Array.isArray(bd && bd.lines) && bd.lines.length > 0 ? bd.lines : [];
+            const fallbackTxTtc = Number((tx && (tx.total_ttc ?? tx.total)) || 0);
+            const fallbackTxHt = Number((tx && (tx.total_ht ?? tx.subtotal_ht)) || (fallbackTxTtc > 0 ? fallbackTxTtc / 1.12 : 0));
+            const sumLineHt = rawLines.reduce((acc, ln) => acc + Math.max(0, Number((ln && ln.lineNetHt) || 0)), 0);
+            const sumQty = rawLines.reduce((acc, ln) => acc + Math.max(1, Number((ln && ln.qty) || 1)), 0) || 1;
+            document.getElementById('modal-tx-items').innerHTML = rawLines.map(l => {
+                const qty = Math.max(1, Number((l && l.qty) || 1));
+                let amt = Number((l && l.lineNetHt) || 0);
+                if (amt <= 0 && fallbackTxHt > 0) {
+                    amt = sumLineHt > 0 ? (fallbackTxHt * (amt / sumLineHt)) : (fallbackTxHt * (qty / sumQty));
+                }
+                return `<div class="py-1 flex justify-between"><span>${l.name} (x${qty})</span><span>${Number(amt || 0).toFixed(2)}</span></div>`;
+            }).join(''); document.getElementById('modal-tx-totals').innerHTML = `<div class="flex justify-between font-bold text-sky-400"><span>Total TTC :</span><span>${fmtMoney(bd.totalTtc)}</span></div>`; document.getElementById('modal-qr-container').innerHTML = buildQrSvg(`${tx.id}|${t.id}|${bd.totalTtc.toFixed(2)}`); document.getElementById('modal-qr-summary').innerText = `${t.id}/${tx.id}`; document.getElementById('ticket-modal').classList.remove('hidden'); }
         function closeTicketModal() { document.getElementById('ticket-modal').classList.add('hidden'); }
         function requestEditCurrentTicket() { closeTicketModal(); openAdminModal('edit_ticket'); }
         function requestCancelCurrentTicket() { closeTicketModal(); openAdminModal('cancel_ticket'); }
@@ -2538,9 +2550,7 @@
             const t = typeof getActiveTenant === "function" ? getActiveTenant() : null;
             if (t) {
                 t.transactions = [];
-                if (Array.isArray(t.ingredients)) {
-                    t.ingredients = t.ingredients.map(ing => ({ ...ing, wasteQty: 0 }));
-                }
+                t.ingredients = [];
                 if (typeof queueAndSyncTenant === "function") {
                     try { queueAndSyncTenant(t); } catch (_) {}
                 }
