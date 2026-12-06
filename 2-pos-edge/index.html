@@ -1874,7 +1874,7 @@
                     return null;
                 }
 
-                function normalizeEntries(rawRecipe) {
+                function normalizeEntries(rawRecipe, soldQty, fallbackIngId) {
                     const out = [];
                     if (Array.isArray(rawRecipe)) {
                         rawRecipe.forEach(r => {
@@ -1889,8 +1889,25 @@
                             if (ref) out.push({ ref: String(ref), label: "", unitQty });
                         });
                     }
+                    if (out.length === 0 && soldQty > 0) {
+                        const consumedRows = stockList.filter(s => Number(s && (s.consumed ?? s.consumedQty ?? 0)) > 0);
+                        if (consumedRows.length > 0) {
+                            consumedRows.forEach(s => {
+                                const cVal = Number(s.consumed ?? s.consumedQty ?? 0) || 1;
+                                out.push({
+                                    ref: String(s.id || s.name),
+                                    label: String(s.name || s.id),
+                                    unitQty: Number((cVal / soldQty).toFixed(2)) || 1
+                                });
+                            });
+                        } else if (fallbackIngId) {
+                            out.push({ ref: String(fallbackIngId), label: "", unitQty: 1 });
+                        }
+                    }
                     return out;
                 }
+
+                const defaultIngId = stockList[0] && stockList[0].id ? String(stockList[0].id) : "";
 
                 prodBreakdownEl.innerHTML = displayProducts.map(prod => {
                     const pKey = prod.name.toLowerCase();
@@ -1898,7 +1915,7 @@
                     const rawRec = prod.recipe
                         || (tenantRecipes[prod.sku] !== undefined ? tenantRecipes[prod.sku] : null)
                         || (tenantRecipes[prod.name] !== undefined ? tenantRecipes[prod.name] : null);
-                    const entries = normalizeEntries(rawRec);
+                    const entries = normalizeEntries(rawRec, soldQty, defaultIngId);
 
                     const ingHtml = entries.length > 0
                         ? `<ul class="space-y-0.5">${entries.map(entry => {
