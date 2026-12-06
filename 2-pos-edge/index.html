@@ -2344,6 +2344,128 @@
             URL.revokeObjectURL(url);
         }
 
+        function getDeduplicatedRealTransactions(tenant) {
+            const t = tenant || (typeof getActiveTenant === "function" ? getActiveTenant() : null);
+            const rawList = t && Array.isArray(t.transactions) ? t.transactions : [];
+            const seen = new Set();
+            const out = [];
+            for (let i = 0; i < rawList.length; i += 1) {
+                const tx = rawList[i];
+                if (!tx || tx.is_test || tx.cancelled) continue;
+                const txId = String(tx.id || "").trim();
+                if (txId) {
+                    if (seen.has(txId)) continue;
+                    seen.add(txId);
+                }
+                out.push(tx);
+            }
+            return out;
+        }
+
+        function exportAuditCsv() {
+            const t = typeof getActiveTenant === "function" ? getActiveTenant() : { id: "CHEER-FLAGSHIP-01", transactions: [] };
+            const realTx = getDeduplicatedRealTransactions(t);
+            const escapeCsv = (val) => {
+                const s = String(val === undefined || val === null ? "" : val).replace(/"/g, '""');
+                return `"${s}"`;
+            };
+            const header = ["ticket_id", "date", "rubric", "item_name", "qty", "total_ht", "vat", "total_ttc"].map(escapeCsv).join(",");
+            const rows = [header];
+
+            realTx.forEach(tx => {
+                const txId = String(tx.id || "TX");
+                const txDate = String(tx.date || "");
+                const items = Array.isArray(tx.items) && tx.items.length > 0
+                    ? tx.items
+                    : [{ name: "Ticket", rubric: tx.sale_type || "Vente POS", qty: 1, total_ht: tx.total_ht, vat: tx.vat, total_ttc: tx.total_ttc }];
+                const txTtc = Number(tx.total_ttc ?? tx.total ?? 0);
+                const txHt = Number(tx.total_ht ?? (txTtc > 0 ? txTtc / 1.12 : 0));
+                const txVat = Number(tx.vat ?? Math.max(0, txTtc - txHt));
+                const totalQty = items.reduce((acc, it) => acc + Math.max(1, Number((it && it.qty) || 1)), 0) || 1;
+
+                items.forEach(it => {
+                    const qty = Math.max(1, Number((it && it.qty) || 1));
+                    const share = qty / totalQty;
+                    const lineTtc = Number((it && it.total_ttc) ?? (txTtc * share));
+                    const lineHt = Number((it && it.total_ht) ?? (txHt * share));
+                    const lineVat = Number((it && it.vat) ?? (txVat * share));
+                    const rubric = String((it && (it.rubric || it.cat)) || tx.sale_type || "Vente POS");
+                    const itemName = String((it && (it.name || it.sku)) || "Article");
+                    rows.push([
+                        txId,
+                        txDate,
+                        rubric,
+                        itemName,
+                        qty,
+                        lineHt.toFixed(2),
+                        lineVat.toFixed(2),
+                        lineTtc.toFixed(2)
+                    ].map(escapeCsv).join(","));
+                });
+            });
+
+            const csvString = rows.join("\n");
+            if (typeof Blob === "function" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function" && typeof document !== "undefined") {
+                const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement("a");
+                link.setAttribute("href", url);
+                link.download = `lexwallet-${String(t.id || "tenant")}-audit.csv`;
+                if (typeof link.click === "function") link.click();
+                if (typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+            }
+            return csvString;
+        }
+
+        function generateZReport() {
+            const t = typeof getActiveTenant === "function" ? getActiveTenant() : { id: "CHEER-FLAGSHIP-01", transactions: [] };
+            const realTx = getDeduplicatedRealTransactions(t);
+            let totalTtc = 0;
+            let totalHt = 0;
+            let totalVat = 0;
+            let totalUnits = 0;
+
+            realTx.forEach(tx => {
+                const ttc = Number(tx.total_ttc ?? tx.total ?? 0);
+                const ht = Number(tx.total_ht ?? (ttc > 0 ? ttc / 1.12 : 0));
+                const vat = Number(tx.vat ?? Math.max(0, ttc - ht));
+                const units = Array.isArray(tx.items)
+                    ? tx.items.reduce((acc, it) => acc + Math.max(1, Number((it && it.qty) || 1)), 0)
+                    : 1;
+                totalTtc += ttc;
+                totalHt += ht;
+                totalVat += vat;
+                totalUnits += units;
+            });
+
+            const summaryText = `CLÔTURE Z • Tenant: ${String(t.id || "CHEER-FLAGSHIP-01")} • Tickets réels: ${realTx.length} • Articles: ${totalUnits} • HT: ${totalHt.toFixed(2)} • TVA: ${totalVat.toFixed(2)} • TTC: ${totalTtc.toFixed(2)}`;
+            if (typeof document !== "undefined") {
+                ["z-report-box", "z-report-output", "z-report-content"].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) {
+                        el.innerText = summaryText;
+                        el.textContent = summaryText;
+                        if (el.classList && typeof el.classList.remove === "function") {
+                            el.classList.remove("hidden");
+                        }
+                    }
+                });
+            }
+            if (typeof emitZReportClosed === "function") {
+                try {
+                    emitZReportClosed({
+                        tenantId: String(t.id || "CHEER-FLAGSHIP-01"),
+                        ticketsCount: realTx.length,
+                        unitsCount: totalUnits,
+                        totalHt: Number(totalHt.toFixed(2)),
+                        totalVat: Number(totalVat.toFixed(2)),
+                        totalTtc: Number(totalTtc.toFixed(2))
+                    });
+                } catch (_) {}
+            }
+            return summaryText;
+        }
+
         function exportFullAuditBundle() {
             const t = getActiveTenant();
             const d = (document.getElementById('pos-date-input') && document.getElementById('pos-date-input').value) || formatNowDateTime().date;
