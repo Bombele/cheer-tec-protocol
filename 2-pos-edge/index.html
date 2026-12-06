@@ -1868,7 +1868,7 @@
                             const ingLabel = (stRow && stRow.name) || rawIngId;
                             const consumedForProd = Number((unitQ * prod.soldQty).toFixed(2));
                             const remainQty = stRow ? stRow.currentQty : "—";
-                            return `<li class="flex items-center justify-between text-[11px] py-0.5 border-b border-slate-900/80"><span class="text-slate-200">${ingLabel} <span class="text-slate-500">(${unitQ}/u)</span></span><span class="font-bold ${consumedForProd > 0 ? 'text-amber-300' : 'text-slate-400'}">-${consumedForProd} <span class="text-emerald-400 font-normal">(Reste: ${remainQty})</span></span></li>`;
+                            return `<li class="flex items-center justify-between text-[11px] py-0.5 border-b border-slate-900/80"><span class="text-slate-200">${ingLabel} <span class="text-slate-500">(${unitQ}/u)</span></span><span class="font-bold ${consumedForProd > 0 ? 'text-amber-300' : 'text-slate-400'}">${consumedForProd > 0 ? `-${consumedForProd}` : '0'} <span class="text-emerald-400 font-normal">(Reste: ${remainQty})</span></span></li>`;
                         }).join('')
                         : '<li class="text-[11px] text-slate-500">Aucune recette liée</li>';
 
