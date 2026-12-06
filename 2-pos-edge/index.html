@@ -1474,7 +1474,7 @@
 
             hydrateTenantInputs();
             updateHeader();
-            updateCartUI();
+            if (typeof updateCartUI === "function") { try { updateCartUI(); } catch (_) {} }
 
             if (lower.startsWith('/pos/holding')) renderHoldingConsole();
             else if (lower.startsWith('/pos/rapport') || lower.startsWith('/pos/pnl')) updatePnL();
