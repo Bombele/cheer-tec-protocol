@@ -525,6 +525,11 @@
         }
 
         function normalizeIngredientsWithBeverages(existingIngredients, stockQty = 250, tenantSuffix = '01') {
+            const isPurgedGlobal = (typeof localStorage !== "undefined" && localStorage && localStorage.getItem("cheer_stock_purged_v1") === "1");
+            if (isPurgedGlobal && (!Array.isArray(rawList) || rawList.length === 0)) {
+                return [];
+            }
+
             const existingMap = {};
             (Array.isArray(existingIngredients) ? existingIngredients : []).forEach(ing => {
                 if (ing && ing.id) existingMap[ing.id] = { ...ing };
@@ -2551,12 +2556,14 @@
             if (t) {
                 t.transactions = [];
                 t.ingredients = [];
+                t._stockPurged = true;
                 if (typeof queueAndSyncTenant === "function") {
                     try { queueAndSyncTenant(t); } catch (_) {}
                 }
             }
             try {
                 if (typeof localStorage !== "undefined") {
+                    localStorage.setItem("cheer_stock_purged_v1", "1");
                     localStorage.removeItem("cheer_pos_ledger_v163");
                 }
             } catch (_) {}
