@@ -1306,7 +1306,11 @@
             grid.innerHTML = Object.keys(tenantStore).map(id => {
                 const t = tenantStore[id];
                 const cred = credentialsStore.find(c => c.tenantId === id && c.role === 'tenant');
-                const caTotal = aggregateTransactions(t.transactions || []).ca;
+                const caTotal = typeof aggregateTransactions === "function"
+                    ? aggregateTransactions(t.transactions || []).ca
+                    : (Array.isArray(t.transactions) ? t.transactions : [])
+                        .filter(tx => tx && !tx.is_test && !tx.cancelled)
+                        .reduce((acc, tx) => acc + Number(tx.total_ttc ?? tx.total ?? 0), 0);
                 const typeLabel = t.accountType === 'restaurant_propre' ? 'Restaurant Propre' : 'Franchise';
                 return `
                     <div class="bg-slate-950 border ${sessionState.activeTenantId === id ? 'border-amber-500' : 'border-slate-800'} p-4 rounded-xl space-y-2">
