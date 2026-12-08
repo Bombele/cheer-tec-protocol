@@ -1,158 +1,118 @@
-/* Module alimente : 2-pos-edge/index.html, bridge-dom-sync.js, ops-ledger-guard.js et cheer_pos_ledger_v163 */
 (function () {
   "use strict";
 
-  var LEDGER_KEY = "cheer_pos_ledger_v163";
-  var TENANT_STORE_KEY = "lexwallet_tenant_store_v4";
-  var HOLDING_ADMIN = "cbltec@proton.me";
-  var MAX_ITEMS = 250;
-  var MAX_EVENTS = 500;
-  var DEBOUNCE_MS = 100;
-  var syncingStorage = false;
-  var syncTimer = null;
+  const STORE_KEY_V4 = "lexwallet_tenant_store_v4";
+  const LEDGER_KEY = "cheer_pos_ledger_v163";
+  const FALLBACK_TENANT = "CHEER-FLAGSHIP-01";
+  const MAX_RENT_PCT = 7.0;
+  const HOLDING_ADMIN_EMAIL = "cbltec@proton.me";
 
-  function safeParse(raw) {
-    if (!raw || typeof raw !== "string") return null;
+  let syncingBridge = false;
+  let pendingReason = "";
+  let debounceTimer = null;
+
+  function safeReadJson(key, fallback) {
     try {
-      var parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" ? parsed : null;
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      return JSON.parse(raw);
     } catch (_) {
-      return null;
+      return fallback;
     }
   }
 
-  function dedupById(list, limit) {
-    if (!Array.isArray(list)) return [];
-    var seen = Object.create(null);
-    var out = [];
-    for (var i = 0; i < list.length && out.length < limit; i += 1) {
-      var item = list[i];
-      if (!item || typeof item !== "object") continue;
-      var id = String(item.id || item.ticket_id || item.txId || "").trim();
-      if (!id) {
-        out.push(item);
-        continue;
-      }
-      if (seen[id]) continue;
-      seen[id] = true;
-      out.push(item);
-    }
-    return out;
-  }
-
-  function normalizeLedger(rawObj, fallbackExisting) {
-    var src = rawObj && typeof rawObj === "object" ? rawObj : {};
-    var prev = fallbackExisting && typeof fallbackExisting === "object" ? fallbackExisting : {};
-    var evList = Array.isArray(src.event_journal)
-      ? src.event_journal
-      : (Array.isArray(prev.event_journal) ? prev.event_journal : []);
-    if (evList.length > MAX_EVENTS) {
-      evList = evList.slice(evList.length - MAX_EVENTS);
-    }
-    var chainList = Array.isArray(src.sha256_chain)
-      ? src.sha256_chain.slice(0, MAX_ITEMS)
-      : (Array.isArray(prev.sha256_chain) ? prev.sha256_chain.slice(0, MAX_ITEMS) : []);
-
-    return {
-      version: "v163",
-      admin: String(src.admin || prev.admin || HOLDING_ADMIN),
-      integrity_seal: String(src.integrity_seal || prev.integrity_seal || ""),
-      sha256_chain: chainList,
-      sha256_chain_head: String(src.sha256_chain_head || prev.sha256_chain_head || ""),
-      event_journal: evList,
-      hlc_head: String(src.hlc_head || prev.hlc_head || ""),
-      sales: dedupById(src.sales, MAX_ITEMS),
-      ingredient_movements: Array.isArray(src.ingredient_movements) ? src.ingredient_movements.slice(0, MAX_ITEMS) : [],
-      product_movements: Array.isArray(src.product_movements) ? src.product_movements.slice(0, MAX_ITEMS) : [],
-      stock_movements: Array.isArray(src.stock_movements) ? src.stock_movements.slice(0, MAX_ITEMS) : [],
-      updated_at: String(src.updated_at || prev.updated_at || new Date().toISOString())
-    };
-  }
-
-  function writeIfChanged(key, nextObj, currentRaw) {
+  function safeWriteJson(key, value) {
     try {
-      var serialized = JSON.stringify(nextObj);
-      if (typeof currentRaw === "string" && currentRaw === serialized) {
-        return false;
-      }
-      var currentParsed = safeParse(currentRaw);
-      if (currentParsed && typeof currentParsed === "object") {
-        var curComparable = Object.assign({}, currentParsed);
-        var nextComparable = Object.assign({}, nextObj);
-        delete curComparable.updated_at;
-        delete nextComparable.updated_at;
-        if (JSON.stringify(curComparable) === JSON.stringify(nextComparable)) {
-          return false;
-        }
-      }
-      window.localStorage.setItem(key, serialized);
+      localStorage.setItem(key, JSON.stringify(value));
       return true;
     } catch (_) {
       return false;
     }
   }
 
-  function syncStorageNow() {
-    if (syncingStorage || typeof window === "undefined" || !window.localStorage) return null;
-    syncingStorage = true;
+  function reconcileStores(reason = "sync") {
+    if (syncingBridge) {
+      pendingReason = reason;
+      return false;
+    }
+    syncingBridge = true;
+
     try {
-      var rawLedgerStr = window.localStorage.getItem(LEDGER_KEY);
-      var rawExisting = safeParse(rawLedgerStr);
-      var ledger = null;
-      if (window.CheerPosBridgeState && typeof window.CheerPosBridgeState.readLedger === "function") {
-        ledger = normalizeLedger(window.CheerPosBridgeState.readLedger(), rawExisting);
-      } else {
-        ledger = normalizeLedger(rawExisting, rawExisting);
-      }
+      const store = safeReadJson(STORE_KEY_V4, null);
+      const ledger = safeReadJson(LEDGER_KEY, null);
 
-      if (window.CheerPosBridgeState && typeof window.CheerPosBridgeState.writeLedger === "function") {
-        window.CheerPosBridgeState.writeLedger(ledger);
-      } else {
-        writeIfChanged(LEDGER_KEY, ledger, rawLedgerStr);
-      }
-
-      var rawStoreStr = window.localStorage.getItem(TENANT_STORE_KEY);
-      var store = safeParse(rawStoreStr);
-      if (store && typeof store === "object") {
-        var keys = Object.keys(store);
-        for (var i = 0; i < keys.length; i += 1) {
-          var t = store[keys[i]];
-          if (t && typeof t === "object" && Array.isArray(t.transactions)) {
-            t.transactions = dedupById(t.transactions, MAX_ITEMS);
-          }
+      if (store && typeof store === "object" && store.tenants && typeof store.tenants === "object") {
+        store.holdingAdmin = HOLDING_ADMIN_EMAIL;
+        if (!store.activeTenantId || !store.tenants[store.activeTenantId]) {
+          store.activeTenantId = Object.keys(store.tenants)[0] || FALLBACK_TENANT;
         }
-        writeIfChanged(TENANT_STORE_KEY, store, rawStoreStr);
+
+        Object.values(store.tenants).forEach((t) => {
+          if (!t || typeof t !== "object") return;
+          t.holdingAdmin = HOLDING_ADMIN_EMAIL;
+          if (!t.costConfig || typeof t.costConfig !== "object") {
+            t.costConfig = {};
+          }
+          const rawRent = Number(t.costConfig.rentPct ?? 6.5);
+          t.costConfig.rentPct = Math.min(MAX_RENT_PCT, Math.max(0, Number.isFinite(rawRent) ? rawRent : 6.5));
+          if (!Array.isArray(t.transactions)) t.transactions = [];
+          if (!Array.isArray(t.zClosures)) t.zClosures = [];
+          if (!t.restockAdditions || typeof t.restockAdditions !== "object") t.restockAdditions = {};
+        });
+
+        safeWriteJson(STORE_KEY_V4, store);
       }
 
-      return ledger;
+      if (ledger && typeof ledger === "object") {
+        ledger.version = ledger.version || "v163";
+        ledger.sales = Array.isArray(ledger.sales) ? ledger.sales : [];
+        ledger.ingredient_movements = Array.isArray(ledger.ingredient_movements) ? ledger.ingredient_movements : [];
+        ledger.product_movements = Array.isArray(ledger.product_movements) ? ledger.product_movements : [];
+        ledger.stock_movements = Array.isArray(ledger.stock_movements) ? ledger.stock_movements : [];
+        ledger.lastSyncReason = reason;
+        ledger.lastSyncAt = new Date().toISOString();
+        safeWriteJson(LEDGER_KEY, ledger);
+      }
+
+      return true;
     } finally {
-      syncingStorage = false;
+      syncingBridge = false;
+      if (pendingReason) {
+        const nextReason = pendingReason;
+        pendingReason = "";
+        scheduleStorageSync(nextReason);
+      }
     }
   }
 
-  function scheduleStorageSync() {
-    if (syncTimer !== null) {
-      clearTimeout(syncTimer);
+  function scheduleStorageSync(reason = "event") {
+    pendingReason = reason;
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
     }
-    syncTimer = setTimeout(function () {
-      syncTimer = null;
-      syncStorageNow();
-    }, DEBOUNCE_MS);
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      const r = pendingReason || reason;
+      pendingReason = "";
+      reconcileStores(r);
+    }, 120);
   }
 
-  window.CheerBridgeStorageSync = Object.freeze({
-    syncNow: syncStorageNow,
-    scheduleSync: scheduleStorageSync,
-    deduplicateLedger: normalizeLedger
+  window.addEventListener("cheer:sale_validated", () => {
+    scheduleStorageSync("cheer:sale_validated");
   });
 
-  window.addEventListener("cheer:sale_validated", function () {
-    scheduleStorageSync();
-  }, { passive: true });
-
-  window.addEventListener("storage", function (ev) {
-    if (!ev || !ev.key || ev.key === LEDGER_KEY || ev.key === TENANT_STORE_KEY) {
-      scheduleStorageSync();
+  window.addEventListener("storage", (ev) => {
+    if (!ev || ev.key === STORE_KEY_V4 || ev.key === LEDGER_KEY) {
+      scheduleStorageSync("external_storage");
     }
-  }, { passive: true });
+  });
+
+  window.CheerBridgeStorageSync = Object.freeze({
+    syncNow: reconcileStores,
+    scheduleSync: scheduleStorageSync,
+    readJson: safeReadJson,
+    writeJson: safeWriteJson
+  });
 })();

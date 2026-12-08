@@ -1,277 +1,206 @@
-/* Module alimente : 2-pos-edge/index.html, caisse.js, stocks-ingredients.js, pnl-tickets.js, bridge-storage-sync.js, bridge-dom-sync.js, ops-ledger-guard.js et cheer_pos_ledger_v163 */
 (function () {
   "use strict";
 
-  var LEDGER_KEY = "cheer_pos_ledger_v163";
-  var TENANT_KEY = "lexwallet_tenant_store_v4";
-  var SESSION_KEY = "lexwallet_session_v3";
-  var MAX_SALES = 250;
-  var MAX_EVENTS = 500;
-  var syncingBridge = false;
+  const LEDGER_KEY = "cheer_pos_ledger_v163";
+  const STORE_KEY_V4 = "lexwallet_tenant_store_v4";
+  const FALLBACK_TENANT = "CHEER-FLAGSHIP-01";
+  const MAX_LEDGER_SALES = 2000;
+  const MAX_LEDGER_MOVEMENTS = 6000;
 
-  var root = typeof globalThis !== "undefined"
-    ? globalThis
-    : (typeof window !== "undefined" ? window : this);
+  let isRecording = false;
 
-  function safeParse(raw) {
-    if (!raw || typeof raw !== "string") return null;
-    try {
-      var parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" ? parsed : null;
-    } catch (_) {
-      return null;
+  const RECIPE_MAP = Object.freeze({
+    "GC-CLASSIC": { cheddar: 0.11, comte: 0.05, pain_levain: 1, beurre: 0.02 },
+    "GC-TRUFFE": { brie: 0.10, emmental: 0.06, pain_levain: 1, beurre: 0.02 },
+    "GC-SMOKED": { raclette: 0.12, bacon: 0.06, pain_levain: 1, beurre: 0.02 },
+    "GC-CHEVRE-FIGUE": { chevre: 0.11, pain_levain: 1, beurre: 0.02 },
+    "SW-PLANCHE-DUO": { cheddar: 0.08, comte: 0.08, brie: 0.08, chevre: 0.06, vin_verre: 2, pain_levain: 2 },
+    "SW-FONDUE-MINI": { comte: 0.12, raclette: 0.10, pommes_terre: 0.18, vin_verre: 1 },
+    "SD-FRITES-MAISON": { pommes_terre: 0.22, cheddar: 0.03 },
+    "SD-VERRE-VIN": { vin_verre: 1 },
+    "SD-LIMONADE-ART": { boisson_soft: 1 },
+    "DS-BRIOCHE-PERDUE": { pain_levain: 1, beurre: 0.03 }
+  });
+
+  function resolveTenantId(explicitTenantId) {
+    if (typeof explicitTenantId === "string" && explicitTenantId.trim()) {
+      return explicitTenantId.trim();
     }
-  }
-
-  function toFinite(val) {
-    var n = Number(val);
-    return Number.isFinite(n) ? n : 0;
-  }
-
-  function round2(val) {
-    return Number(toFinite(val).toFixed(2));
-  }
-
-  function isSessionActive() {
-    if (!root) return false;
     try {
-      if (root.LexWalletAuthSession && typeof root.LexWalletAuthSession.isAuthenticated === "function") {
-        if (root.LexWalletAuthSession.isAuthenticated() === true) return true;
+      if (typeof window.getActiveTenant === "function") {
+        const t = window.getActiveTenant();
+        if (t && typeof t.id === "string" && t.id.trim()) return t.id.trim();
       }
     } catch (_) {}
     try {
-      if (root.__LEXWALLET_ACTIVE_SESSION__ && root.__LEXWALLET_ACTIVE_SESSION__.authenticated === true) {
-        return true;
+      const raw = localStorage.getItem(STORE_KEY_V4);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.activeTenantId === "string" && parsed.activeTenantId.trim()) {
+          return parsed.activeTenantId.trim();
+        }
       }
     } catch (_) {}
-    try {
-      if (typeof root.sessionState !== "undefined" && root.sessionState && root.sessionState.authenticated === true) {
-        return true;
-      }
-    } catch (_) {}
-    try {
-      if (root.localStorage && typeof root.localStorage.getItem === "function") {
-        var parsed = safeParse(root.localStorage.getItem(SESSION_KEY));
-        if (parsed && parsed.authenticated === true) return true;
-      }
-    } catch (_) {}
-    return false;
+    return FALLBACK_TENANT;
   }
 
-  function defaultLedger() {
+  function loadLedger() {
+    try {
+      const raw = localStorage.getItem(LEDGER_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return {
+            version: "v163",
+            updatedAt: parsed.updatedAt || new Date().toISOString(),
+            sales: Array.isArray(parsed.sales) ? parsed.sales : [],
+            ingredient_movements: Array.isArray(parsed.ingredient_movements) ? parsed.ingredient_movements : [],
+            product_movements: Array.isArray(parsed.product_movements) ? parsed.product_movements : [],
+            stock_movements: Array.isArray(parsed.stock_movements) ? parsed.stock_movements : [],
+            sha256_chain: parsed.sha256_chain || "",
+            integrity_seal: parsed.integrity_seal || ""
+          };
+        }
+      }
+    } catch (_) {}
+
     return {
       version: "v163",
-      admin: "cbltec@proton.me",
-      integrity_seal: "",
-      sha256_chain: [],
-      sha256_chain_head: "",
-      event_journal: [],
-      hlc_head: "",
+      updatedAt: new Date().toISOString(),
       sales: [],
       ingredient_movements: [],
       product_movements: [],
       stock_movements: [],
-      updated_at: new Date().toISOString()
+      sha256_chain: "",
+      integrity_seal: ""
     };
   }
 
-  function readLedger() {
-    var storage = root && root.localStorage ? root.localStorage : null;
-    if (!storage || typeof storage.getItem !== "function") return defaultLedger();
-    var parsed = safeParse(storage.getItem(LEDGER_KEY));
-    if (!parsed) return defaultLedger();
-    var evList = Array.isArray(parsed.event_journal) ? parsed.event_journal : [];
-    if (evList.length > MAX_EVENTS) {
-      evList = evList.slice(evList.length - MAX_EVENTS);
+  function saveLedger(ledger) {
+    ledger.updatedAt = new Date().toISOString();
+    if (ledger.sales.length > MAX_LEDGER_SALES) {
+      ledger.sales = ledger.sales.slice(0, MAX_LEDGER_SALES);
     }
-    return {
-      version: String(parsed.version || "v163"),
-      admin: String(parsed.admin || "cbltec@proton.me"),
-      integrity_seal: String(parsed.integrity_seal || ""),
-      sha256_chain: Array.isArray(parsed.sha256_chain) ? parsed.sha256_chain.slice(0, MAX_SALES) : [],
-      sha256_chain_head: String(parsed.sha256_chain_head || ""),
-      event_journal: evList,
-      hlc_head: String(parsed.hlc_head || ""),
-      sales: Array.isArray(parsed.sales) ? parsed.sales.slice(0, MAX_SALES) : [],
-      ingredient_movements: Array.isArray(parsed.ingredient_movements) ? parsed.ingredient_movements.slice(0, MAX_SALES) : [],
-      product_movements: Array.isArray(parsed.product_movements) ? parsed.product_movements.slice(0, MAX_SALES) : [],
-      stock_movements: Array.isArray(parsed.stock_movements) ? parsed.stock_movements.slice(0, MAX_SALES) : [],
-      updated_at: String(parsed.updated_at || new Date().toISOString())
-    };
-  }
-
-  function writeLedger(ledgerObj) {
-    var storage = root && root.localStorage ? root.localStorage : null;
-    if (!storage || typeof storage.setItem !== "function") return false;
-    var existing = typeof storage.getItem === "function" ? safeParse(storage.getItem(LEDGER_KEY)) : null;
-    var src = ledgerObj && typeof ledgerObj === "object" ? ledgerObj : {};
-    var rawEvents = Array.isArray(src.event_journal)
-      ? src.event_journal
-      : (Array.isArray(existing && existing.event_journal) ? existing.event_journal : []);
-    if (rawEvents.length > MAX_EVENTS) {
-      rawEvents = rawEvents.slice(rawEvents.length - MAX_EVENTS);
+    if (ledger.ingredient_movements.length > MAX_LEDGER_MOVEMENTS) {
+      ledger.ingredient_movements = ledger.ingredient_movements.slice(0, MAX_LEDGER_MOVEMENTS);
     }
-    var clean = {
-      version: "v163",
-      admin: String(src.admin || (existing && existing.admin) || "cbltec@proton.me"),
-      integrity_seal: String(src.integrity_seal || ""),
-      sha256_chain: Array.isArray(src.sha256_chain) ? src.sha256_chain.slice(0, MAX_SALES) : [],
-      sha256_chain_head: String(src.sha256_chain_head || ""),
-      event_journal: rawEvents,
-      hlc_head: String(src.hlc_head || (existing && existing.hlc_head) || ""),
-      sales: Array.isArray(src.sales) ? src.sales.slice(0, MAX_SALES) : [],
-      ingredient_movements: Array.isArray(src.ingredient_movements) ? src.ingredient_movements.slice(0, MAX_SALES) : [],
-      product_movements: Array.isArray(src.product_movements) ? src.product_movements.slice(0, MAX_SALES) : [],
-      stock_movements: Array.isArray(src.stock_movements) ? src.stock_movements.slice(0, MAX_SALES) : [],
-      updated_at: new Date().toISOString()
-    };
+    if (ledger.product_movements.length > MAX_LEDGER_MOVEMENTS) {
+      ledger.product_movements = ledger.product_movements.slice(0, MAX_LEDGER_MOVEMENTS);
+    }
+    if (ledger.stock_movements.length > MAX_LEDGER_MOVEMENTS) {
+      ledger.stock_movements = ledger.stock_movements.slice(0, MAX_LEDGER_MOVEMENTS);
+    }
     try {
-      storage.setItem(LEDGER_KEY, JSON.stringify(clean));
-      return true;
-    } catch (_) {
-      return false;
-    }
+      localStorage.setItem(LEDGER_KEY, JSON.stringify(ledger));
+    } catch (_) {}
   }
 
-  function appendStockMovements(ledger, txId, ts, normalizedItems) {
-    var items = Array.isArray(normalizedItems) ? normalizedItems : [];
-    for (var i = 0; i < items.length; i += 1) {
-      var line = items[i] || {};
-      var qty = Math.max(0, Number(line.qty || 0));
-      if (qty <= 0) continue;
+  function recordSale(rawSale) {
+    if (!rawSale || typeof rawSale !== "object" || isRecording) return null;
+    isRecording = true;
 
-      ledger.product_movements.unshift({
-        ticket_id: txId,
-        timestamp: ts,
-        sku: String(line.sku || "SKU"),
-        name: String(line.name || "Article"),
-        qty: qty,
-        delta: -qty,
-        sale_type: String(line.sale_type || "sur_place")
-      });
-
-      var recipe = line.recipe && typeof line.recipe === "object" ? line.recipe : {};
-      var ingIds = Object.keys(recipe);
-      for (var j = 0; j < ingIds.length; j += 1) {
-        var ingId = ingIds[j];
-        var perUnit = Number(recipe[ingId] || 0);
-        var totalUsed = round2(perUnit * qty);
-        if (totalUsed <= 0) continue;
-        var mov = {
-          ticket_id: txId,
-          timestamp: ts,
-          ingredient_id: ingId,
-          sku: String(line.sku || "SKU"),
-          qty_used: totalUsed,
-          delta: -totalUsed
-        };
-        ledger.ingredient_movements.unshift(mov);
-        ledger.stock_movements.unshift(mov);
-      }
-    }
-    ledger.product_movements = ledger.product_movements.slice(0, MAX_SALES);
-    ledger.ingredient_movements = ledger.ingredient_movements.slice(0, MAX_SALES);
-    ledger.stock_movements = ledger.stock_movements.slice(0, MAX_SALES);
-  }
-
-  function recordSale(saleObj, itemsList) {
-    if (!saleObj || typeof saleObj !== "object") return false;
-    var txId = String(saleObj.id || saleObj.ticket_id || saleObj.ticketId || "").trim();
-    if (!txId) return false;
-
-    var ledger = readLedger();
-    var exists = ledger.sales.some(function (s) { return s && s.id === txId; });
-    if (!exists) {
-      var rawTtc = saleObj.total_ttc !== undefined
-        ? saleObj.total_ttc
-        : (saleObj.totalTtc !== undefined ? saleObj.totalTtc : saleObj.total);
-      var ttc = round2(rawTtc);
-      var ht = round2(
-        saleObj.total_ht !== undefined
-          ? saleObj.total_ht
-          : (saleObj.subtotal_ht !== undefined ? saleObj.subtotal_ht : (ttc > 0 ? ttc / 1.12 : 0))
-      );
-      var vat = round2(
-        saleObj.vat !== undefined
-          ? saleObj.vat
-          : (saleObj.vat_amount !== undefined ? saleObj.vat_amount : (saleObj.tax !== undefined ? saleObj.tax : Math.max(0, ttc - ht)))
-      );
-      var cogs = round2(
-        saleObj.cogs !== undefined
-          ? saleObj.cogs
-          : (saleObj.cogs_total !== undefined ? saleObj.cogs_total : 0)
-      );
-      var ts = String(saleObj.timestamp || saleObj.created_at || new Date().toISOString());
-      var rawItems = Array.isArray(itemsList)
-        ? itemsList
-        : (Array.isArray(saleObj.items) ? saleObj.items : []);
-      var safeItems = rawItems.slice(0, 100);
-
-      ledger.sales.unshift({
-        id: txId,
-        date: String(saleObj.date || ts.slice(0, 10)),
-        timestamp: ts,
-        total_ht: ht,
-        vat: vat,
-        total_ttc: ttc,
-        cogs: cogs,
-        gross_margin: round2(ht - cogs),
-        qr_payload: String(saleObj.qrPayload || saleObj.qr_payload || ""),
-        items: safeItems
-      });
-      ledger.sales = ledger.sales.slice(0, MAX_SALES);
-      appendStockMovements(ledger, txId, ts, safeItems);
-      writeLedger(ledger);
-    }
-    syncViews();
-    return true;
-  }
-
-  function syncViews() {
-    if (syncingBridge || typeof root === "undefined" || !isSessionActive()) return;
-    syncingBridge = true;
     try {
-      var fns = ["updatePnL", "updateStockView", "updateHistory", "updateCostsView"];
-      for (var i = 0; i < fns.length; i += 1) {
-        var fn = root[fns[i]];
-        if (typeof fn === "function") {
-          try { fn(); } catch (_) {}
-        }
+      const tenantId = resolveTenantId(rawSale.tenantId || rawSale.tenant_id);
+      const saleId = String(rawSale.id || rawSale.sale_id || ("SALE-" + Date.now().toString(36)));
+      const isTest = Boolean(rawSale.is_test);
+      const isCancelled = Boolean(rawSale.cancelled);
+      const items = Array.isArray(rawSale.items) ? rawSale.items : [];
+
+      const normalizedSale = {
+        id: saleId,
+        sale_id: saleId,
+        ticketNumber: String(rawSale.ticketNumber || rawSale.ticket_number || saleId),
+        tenantId,
+        tenant_id: tenantId,
+        timestamp: String(rawSale.timestamp || new Date().toISOString()),
+        serviceMode: String(rawSale.serviceMode || "MIDI_EXPRESS"),
+        zone: String(rawSale.zone || "Comptoir Express"),
+        paymentMethod: String(rawSale.paymentMethod || "CB / NFC"),
+        totalTTC: Number(rawSale.totalTTC ?? rawSale.total_ttc ?? 0) || 0,
+        totalHT: Number(rawSale.totalHT ?? rawSale.total_ht ?? 0) || 0,
+        totalTVA: Number(rawSale.totalTVA ?? rawSale.total_tva ?? 0) || 0,
+        cogs: Number(rawSale.cogs ?? rawSale.foodCost ?? 0) || 0,
+        is_test: isTest,
+        cancelled: isCancelled,
+        items
+      };
+
+      const ledger = loadLedger();
+      const existingIdx = ledger.sales.findIndex((s) => String(s && (s.id || s.sale_id)) === saleId);
+      if (existingIdx >= 0) {
+        ledger.sales[existingIdx] = normalizedSale;
+      } else {
+        ledger.sales.unshift(normalizedSale);
       }
-      if (root.CheerPnlTicketsModule && typeof root.CheerPnlTicketsModule.refreshNow === "function") {
-        try { root.CheerPnlTicketsModule.refreshNow(); } catch (_) {}
+
+      if (!isTest && !isCancelled) {
+        const ts = normalizedSale.timestamp;
+        items.forEach((line, idx) => {
+          const prodId = String(line.id || line.sku || "ITEM");
+          const qty = Math.max(1, Number(line.qty) || 1);
+          const prodMovId = `PMOV-${saleId}-${idx}`;
+
+          if (!ledger.product_movements.some((m) => m && m.id === prodMovId)) {
+            ledger.product_movements.unshift({
+              id: prodMovId,
+              sale_id: saleId,
+              tenantId,
+              timestamp: ts,
+              product_id: prodId,
+              product_name: String(line.name || prodId),
+              qty_out: qty,
+              is_test: false
+            });
+          }
+
+          const recipe = RECIPE_MAP[prodId];
+          if (recipe) {
+            Object.entries(recipe).forEach(([ingId, perUnitQty]) => {
+              const delta = Number((Number(perUnitQty) * qty).toFixed(4));
+              if (delta <= 0) return;
+              const ingMovId = `IMOV-${saleId}-${idx}-${ingId}`;
+              if (!ledger.ingredient_movements.some((m) => m && m.id === ingMovId)) {
+                const movObj = {
+                  id: ingMovId,
+                  sale_id: saleId,
+                  tenantId,
+                  timestamp: ts,
+                  ingredient_id: ingId,
+                  qty_delta: -delta,
+                  qty_out: delta,
+                  reason: "SALE_CONSUMPTION",
+                  is_test: false
+                };
+                ledger.ingredient_movements.unshift(movObj);
+                ledger.stock_movements.unshift(movObj);
+              }
+            });
+          }
+        });
       }
-      if (root.CheerStocksIngredientsModule && typeof root.CheerStocksIngredientsModule.refreshNow === "function") {
-        try { root.CheerStocksIngredientsModule.refreshNow(); } catch (_) {}
-      }
+
+      saveLedger(ledger);
+      return normalizedSale;
     } finally {
-      syncingBridge = false;
+      isRecording = false;
     }
   }
 
-  var bridgeApi = Object.freeze({
-    ledgerKey: LEDGER_KEY,
-    tenantKey: TENANT_KEY,
-    readLedger: readLedger,
-    writeLedger: writeLedger,
-    recordSale: recordSale,
-    syncAll: syncViews
+  window.addEventListener("cheer:sale_validated", (ev) => {
+    try {
+      const detail = ev && ev.detail;
+      if (detail && detail.sale) {
+        recordSale(detail.sale);
+      }
+    } catch (_) {}
   });
 
-  if (root) {
-    root.CheerPosBridgeState = bridgeApi;
-    if (typeof root.window === "object" && root.window) {
-      root.window.CheerPosBridgeState = bridgeApi;
-    }
-    if (typeof root.addEventListener === "function") {
-      root.addEventListener("cheer:sale_validated", function (ev) {
-        var detail = ev && ev.detail ? ev.detail : {};
-        if (detail.sale) {
-          recordSale(detail.sale, detail.items);
-        } else {
-          syncViews();
-        }
-      }, { passive: true });
-    }
-  }
+  window.CheerPosBridgeState = Object.freeze({
+    ledgerKey: LEDGER_KEY,
+    recipeMap: RECIPE_MAP,
+    getLedger: loadLedger,
+    saveLedger,
+    recordSale,
+    resolveTenantId
+  });
 })();
