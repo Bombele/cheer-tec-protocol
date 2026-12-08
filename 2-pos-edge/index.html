@@ -526,7 +526,7 @@
 
         function normalizeIngredientsWithBeverages(existingIngredients, stockQty = 250, tenantSuffix = '01') {
             const isPurgedGlobal = (typeof localStorage !== "undefined" && localStorage && localStorage.getItem("cheer_stock_purged_v1") === "1");
-            if (isPurgedGlobal && (!Array.isArray(existingIngredients) || existingIngredients.length === 0)) {
+            if (isPurgedGlobal) {
                 return [];
             }
 
@@ -1934,7 +1934,7 @@
                 : new Date().toISOString().slice(0, 10);
             const selectedDate = String((dateInput && dateInput.value) || fallbackDate).slice(0, 10);
             const dayTx = validTx.filter(tx => String(tx.date || tx.created_at || "").slice(0, 10) === selectedDate);
-            const effectiveTx = dayTx.length > 0 ? dayTx : validTx;
+            const effectiveTx = validTx;
 
             const agg = typeof aggregateTransactions === "function"
                 ? aggregateTransactions(effectiveTx)
@@ -1955,9 +1955,7 @@
             if (htEl) htEl.innerText = fmt(agg.ht);
             if (vatEl) vatEl.innerText = fmt(agg.vat);
             if (dateLbl) {
-                dateLbl.innerText = dayTx.length > 0
-                    ? `${selectedDate} (${dayTx.length} ticket(s) réel(s))`
-                    : `Cumul tickets réels (${validTx.length} ticket(s))`;
+                dateLbl.innerText = `${selectedDate} • Cumul tickets réels (${validTx.length} ticket(s))`;
             }
 
             const defaultVatRate = Number((t.fiscal && (t.fiscal.vatPlacePct ?? t.fiscal.vat_rate ?? t.fiscal.vatRate)) ?? 12) || 12;
