@@ -1704,3 +1704,64 @@ function persistCostConfigFromInputs(tenant) {
   saveStore(appStore);
 }
 
+
+function setTextSafe(id, value) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = value;
+}
+
+function recalcAll() {
+  const tenant = typeof getActiveTenant === "function" ? getActiveTenant() : null;
+  if (!tenant) return;
+  if (typeof persistCostConfigFromInputs === "function") {
+    persistCostConfigFromInputs(tenant);
+  }
+  const snap = typeof computeFinancialSnapshot === "function"
+    ? computeFinancialSnapshot(tenant)
+    : { caTTC: 0, caHT: 0, caTVA: 0, cogs: 0, margeBrute: 0, opexTotal: 0, rentPctCapped: 0, vatPlusReserves: 0, reserveEur: 0, netGain: 0, rentEur: 0, laborEur: 0, fixedProrated: 0, txCount: 0, realTxs: [] };
+
+  const activeTestCount = (tenant.transactions || []).filter(t => t.is_test && !t.cancelled).length;
+  setTextSafe("test-badge-count", String(activeTestCount));
+  setTextSafe("header-ca-reel", fmtEur(snap.caTTC));
+
+  setTextSafe("kpi-tickets-count", String(snap.txCount));
+  setTextSafe("kpi-ca-ttc", fmtEur(snap.caTTC));
+  setTextSafe("kpi-ca-ht", "HT : " + fmtEur(snap.caHT));
+  setTextSafe("kpi-cogs-reel", fmtEur(snap.cogs));
+  const fcPct = snap.caTTC > 0 ? ((snap.cogs / snap.caTTC) * 100).toFixed(1) : "0,0";
+  setTextSafe("kpi-foodcost-pct", `Ratio : ${fcPct} %`);
+  setTextSafe("kpi-marge-brute", fmtEur(snap.margeBrute));
+  const mbPct = snap.caTTC > 0 ? ((snap.margeBrute / snap.caTTC) * 100).toFixed(1) : "0,0";
+  setTextSafe("kpi-marge-pct", `Marge : ${mbPct} %`);
+  const avgTkt = snap.txCount > 0 ? (snap.caTTC / snap.txCount) : 0;
+  setTextSafe("kpi-ticket-moyen", fmtEur(avgTkt));
+
+  for (const fn of [
+    () => typeof renderTicketLog === "function" && renderTicketLog(),
+    () => typeof renderPnL === "function" && renderPnL(tenant, snap),
+    () => typeof renderStocksAndIoT === "function" && renderStocksAndIoT(tenant),
+    () => typeof renderHoldingView === "function" && renderHoldingView()
+  ]) {
+    try { fn(); } catch (err) { console.error("[2-pos-edge render]", err); }
+  }
+}
+
+function bootPosEdgeApp() {
+  for (const step of [
+    () => typeof hydrateTenantInputs === "function" && hydrateTenantInputs(),
+    () => typeof renderMenu === "function" && renderMenu(),
+    () => typeof renderCart === "function" && renderCart(),
+    () => recalcAll()
+  ]) {
+    try { step(); } catch (err) { console.error("[2-pos-edge boot]", err); }
+  }
+}
+
+if (document.readyState === "loading") {
+  window.addEventListener("DOMContentLoaded", bootPosEdgeApp, { once: true });
+} else {
+  bootPosEdgeApp();
+}
+</script>
+</body>
+</html>

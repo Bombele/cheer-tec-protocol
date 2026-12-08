@@ -198,12 +198,10 @@
   }
 
   function syncActiveViewPanels(routePath) {
-    if (!hasActiveSession()) {
-      setNodeVisibility("view-home", false, "none");
-    }
-      setNodeVisibility("view-home", true, "");
-      return;
-    }
+  if (!hasActiveSession()) {
+    setNodeVisibility("view-home", true, "");
+    return;
+  }
 
     var cleanRoute = normalizePath(routePath);
     var lower = cleanRoute.toLowerCase();
