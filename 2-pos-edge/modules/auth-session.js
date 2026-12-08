@@ -1,7 +1,6 @@
 /* Module alimente : 2-pos-edge/index.html (onLexWalletSessionChange, syncActiveView, sessionState), nav-sync.js et routes-visibility.js */
 (function () {
   "use strict";
-
   var SESSION_KEY = "lexwallet_session_v3";
   var DEFAULT_EMAIL = "cbltec@proton.me";
   var DEFAULT_TENANT = "CHEER-FLAGSHIP-01";
@@ -37,7 +36,6 @@
       : "none";
     var activeTenantId = String(obj.activeTenantId || DEFAULT_TENANT).trim() || DEFAULT_TENANT;
     var updatedAt = String(obj.updated_at || new Date().toISOString());
-
     return {
       authenticated: authed,
       email: email,
@@ -74,18 +72,27 @@
         if (raw !== null) {
           var parsed = safeParse(raw);
           if (parsed && parsed.authenticated === true) {
-            return normalizeSession(parsed);
+            var normValid = normalizeSession(parsed);
+            memorySession = normValid;
+            return normValid;
           }
-          var loggedOut = normalizeSession({ authenticated: false, email: "", role: "none", activeTenantId: DEFAULT_TENANT });
+          var loggedOut = normalizeSession({
+            authenticated: false,
+            email: "",
+            role: "none",
+            activeTenantId: DEFAULT_TENANT
+          });
+          memorySession = loggedOut;
           syncGlobalSessionState(loggedOut);
           return loggedOut;
         }
       }
     } catch (_) {}
-
     if (window.__LEXWALLET_ACTIVE_SESSION__ && typeof window.__LEXWALLET_ACTIVE_SESSION__ === "object") {
       if (window.__LEXWALLET_ACTIVE_SESSION__.authenticated === true) {
-        return normalizeSession(window.__LEXWALLET_ACTIVE_SESSION__);
+        var normWin = normalizeSession(window.__LEXWALLET_ACTIVE_SESSION__);
+        memorySession = normWin;
+        return normWin;
       }
     }
     return memorySession ? normalizeSession(memorySession) : null;
@@ -109,13 +116,11 @@
   function emitSessionChange(sess, silent) {
     syncGlobalSessionState(sess);
     if (silent || typeof window === "undefined") return;
-
     if (typeof window.onLexWalletSessionChange === "function") {
       try {
         window.onLexWalletSessionChange(sess);
       } catch (_) {}
     }
-
     if (typeof window.dispatchEvent === "function" && typeof window.CustomEvent === "function") {
       try {
         window.dispatchEvent(new window.CustomEvent("cheer:auth:session-changed", { detail: sess }));
@@ -126,8 +131,14 @@
   function getSession() {
     var current = readStorageSession();
     if (!current) {
-      current = normalizeSession({ authenticated: false, role: "none", email: "", activeTenantId: DEFAULT_TENANT });
+      current = normalizeSession({
+        authenticated: false,
+        role: "none",
+        email: "",
+        activeTenantId: DEFAULT_TENANT
+      });
     }
+    memorySession = current;
     syncGlobalSessionState(current);
     return current;
   }
@@ -178,5 +189,13 @@
     });
     window.LexWalletModules = window.LexWalletModules || {};
     window.LexWalletModules.authSession = window.LexWalletAuthSession;
+    getSession();
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("storage", function (ev) {
+        if (!ev || ev.key === SESSION_KEY || ev.key === null) {
+          emitSessionChange(getSession(), false);
+        }
+      });
+    }
   }
 })();

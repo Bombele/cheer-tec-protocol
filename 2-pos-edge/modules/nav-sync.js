@@ -246,7 +246,7 @@
     var clean = normalizePath(targetRoute);
     if (!hasActiveSession()) {
       try {
-        if (window.location && window.location.hash !== "#/") {
+        if (window.location && window.location.hash !== "#/" && window.location.hash !== "") {
           window.location.hash = "#/";
         }
       } catch (_) {}
@@ -254,29 +254,23 @@
       syncActiveViewPanels("/");
       return;
     }
-
     var now = Date.now();
     if (clean === lastNavTarget && (now - lastNavMs) < DEBOUNCE_MS) return;
     lastNavMs = now;
     lastNavTarget = clean;
-
     var desiredHash = "#" + clean;
-
     try {
       if (window.location && window.location.hash !== desiredHash) {
         window.location.hash = desiredHash;
       }
     } catch (_) {}
-
     try {
       if (typeof window.navigateRoute === "function") {
         window.navigateRoute(clean);
       }
     } catch (_) {}
-
     applyBrandTitle(clean);
     syncActiveViewPanels(clean);
-
     try {
       if (typeof window.dispatchEvent === "function" && typeof window.CustomEvent === "function") {
         window.dispatchEvent(new window.CustomEvent("cheer:nav:route-activated", {
@@ -285,7 +279,6 @@
       }
     } catch (_) {}
   }
-
   function resolveTargetFromElement(el) {
     if (!el) return null;
     var attrRoute = el.getAttribute("data-nav-route") || el.getAttribute("data-route") || "";
