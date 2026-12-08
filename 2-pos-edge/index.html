@@ -899,10 +899,18 @@ function getScopedTransactions(tenant, scope = currentScope, includeTests = fals
   });
 }
 
+function normalizeViewKey(rawView) {
+  const s = String(rawView || "caisse").toLowerCase().replace(/^#/, "").replace(/^view-/, "");
+  if (s.includes("pnl") || s.includes("rapport")) return "pnl";
+  if (s.includes("stock") || s.includes("iot")) return "stocks";
+  if (s.includes("holding") || s.includes("kyc")) return "holding";
+  return "caisse";
+}
+
 function switchMainView(viewName) {
   const validViews = ["caisse", "pnl", "stocks", "holding"];
-  const target = validViews.includes(viewName) ? viewName : "caisse";
-  currentView = target;
+  const target = normalizeViewKey(viewName);
+  if (typeof currentView !== "undefined") currentView = target;
   validViews.forEach(v => {
     const sec = document.getElementById("view-" + v);
     const btn = document.getElementById("nav-" + v);
@@ -969,24 +977,34 @@ function selectPayment(method) {
 
 function renderMenu() {
   const grid = document.getElementById("menu-grid");
-  const filtered = currentCategory === "ALL"
-    ? MENU_ITEMS
-    : MENU_ITEMS.filter(item => item.category === currentCategory);
-
+  if (!grid) return;
+  const items = Array.isArray(typeof MENU_ITEMS !== "undefined" ? MENU_ITEMS : null) ? MENU_ITEMS : [];
+  const activeCat = typeof currentCategory !== "undefined" ? currentCategory : "ALL";
+  const filtered = activeCat === "ALL"
+    ? items
+    : items.filter(item => item && item.category === activeCat);
+  if (!filtered.length) {
+    grid.innerHTML = `<div class="col-span-full glass-card rounded-2xl p-4 text-xs text-[#A89F91]">Aucun article disponible pour cette catégorie (${activeCat}).</div>`;
+    return;
+  }
+  const safeFmt = typeof fmtEur === "function" ? fmtEur : (n => `${Number(n || 0).toFixed(2)} €`);
   grid.innerHTML = filtered.map(item => {
-    const marginPct = item.priceTTC > 0 ? (((item.priceTTC - item.cogs) / item.priceTTC) * 100).toFixed(0) : "0";
+    const price = Number(item.priceTTC || 0);
+    const cogs = Number(item.cogs || 0);
+    const marginPct = price > 0 ? (((price - cogs) / price) * 100).toFixed(0) : "0";
+    const fcPct = price > 0 ? ((cogs / price) * 100).toFixed(0) : "0";
     return `
-      <div onclick="addToCart(&#39;${item.id}&#39;)" class="glass-card rounded-2xl p-4 hover:border-[#F5A623]/70 cursor-pointer transition flex flex-col justify-between group">
+      <div onclick="addToCart('${item.id}')" class="glass-card rounded-2xl p-4 hover:border-[#F5A623]/70 cursor-pointer transition flex flex-col justify-between group">
         <div>
           <div class="flex items-start justify-between gap-2">
-            <span class="text-[10px] mono uppercase px-2 py-0.5 rounded bg-[#F5A623]/15 text-[#FFD166] border border-[#F5A623]/25">${item.badge}</span>
-            <span class="text-[11px] mono text-emerald-400">FC ${((item.cogs / item.priceTTC) * 100).toFixed(0)}% • Marge ${marginPct}%</span>
+            <span class="text-[10px] mono uppercase px-2 py-0.5 rounded bg-[#F5A623]/15 text-[#FFD166] border border-[#F5A623]/25">${item.badge || "MENU"}</span>
+            <span class="text-[11px] mono text-emerald-400">FC ${fcPct}% • Marge ${marginPct}%</span>
           </div>
-          <h3 class="font-bold text-sm text-white mt-2 group-hover:text-[#F5A623] transition">${item.name}</h3>
-          <p class="text-xs text-[#A89F91] mt-1 line-clamp-2">${item.desc}</p>
+          <h3 class="font-bold text-sm text-white mt-2 group-hover:text-[#F5A623] transition">${item.name || item.id}</h3>
+          <p class="text-xs text-[#A89F91] mt-1 line-clamp-2">${item.desc || ""}</p>
         </div>
         <div class="flex items-center justify-between mt-4 pt-3 border-t border-[#2A241E]">
-          <span class="text-base font-bold mono text-[#F5A623]">${fmtEur(item.priceTTC)}</span>
+          <span class="text-base font-bold mono text-[#F5A623]">${safeFmt(price)}</span>
           <span class="text-xs font-semibold px-2.5 py-1 rounded-lg bg-[#26211C] group-hover:bg-[#F5A623] group-hover:text-[#141210] transition">
             <i class="fa-solid fa-plus mr-1"></i>Ajouter
           </span>
