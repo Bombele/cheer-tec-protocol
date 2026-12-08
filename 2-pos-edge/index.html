@@ -900,14 +900,22 @@ function getScopedTransactions(tenant, scope = currentScope, includeTests = fals
 }
 
 function switchMainView(viewName) {
-  currentView = viewName;
-  ["caisse", "pnl", "stocks", "holding"].forEach(v => {
+  const validViews = ["caisse", "pnl", "stocks", "holding"];
+  const target = validViews.includes(viewName) ? viewName : "caisse";
+  currentView = target;
+  validViews.forEach(v => {
     const sec = document.getElementById("view-" + v);
     const btn = document.getElementById("nav-" + v);
-    if (sec) sec.classList.toggle("hidden", v !== viewName);
-    if (btn) btn.classList.toggle("active", v === viewName);
+    const isActiveView = v === target;
+    if (sec) {
+      sec.classList.toggle("hidden", !isActiveView);
+      if (sec.style) sec.style.display = isActiveView ? "" : "none";
+    }
+    if (btn) btn.classList.toggle("active", isActiveView);
   });
-  recalcAll();
+  if (typeof renderMenu === "function") renderMenu();
+  if (typeof renderCart === "function") renderCart();
+  if (typeof recalcAll === "function") recalcAll();
 }
 
 function setScope(scope) {
@@ -1696,39 +1704,3 @@ function persistCostConfigFromInputs(tenant) {
   saveStore(appStore);
 }
 
-function recalcAll() {
-  const tenant = getActiveTenant();
-  persistCostConfigFromInputs(tenant);
-  const snap = computeFinancialSnapshot(tenant);
-
-  const activeTestCount = (tenant.transactions || []).filter(t => t.is_test && !t.cancelled).length;
-  document.getElementById("test-badge-count").textContent = String(activeTestCount);
-  document.getElementById("header-ca-reel").textContent = fmtEur(snap.caTTC);
-
-  document.getElementById("kpi-tickets-count").textContent = String(snap.txCount);
-  document.getElementById("kpi-ca-ttc").textContent = fmtEur(snap.caTTC);
-  document.getElementById("kpi-ca-ht").textContent = "HT : " + fmtEur(snap.caHT);
-  document.getElementById("kpi-cogs-reel").textContent = fmtEur(snap.cogs);
-  const fcPct = snap.caTTC > 0 ? ((snap.cogs / snap.caTTC) * 100).toFixed(1) : "0,0";
-  document.getElementById("kpi-foodcost-pct").textContent = `Ratio : ${fcPct} %`;
-  document.getElementById("kpi-marge-brute").textContent = fmtEur(snap.margeBrute);
-  const mbPct = snap.caTTC > 0 ? ((snap.margeBrute / snap.caTTC) * 100).toFixed(1) : "0,0";
-  document.getElementById("kpi-marge-pct").textContent = `Marge : ${mbPct} %`;
-  const avgTkt = snap.txCount > 0 ? (snap.caTTC / snap.txCount) : 0;
-  document.getElementById("kpi-ticket-moyen").textContent = fmtEur(avgTkt);
-
-  renderTicketLog();
-  renderPnL(tenant, snap);
-  renderStocksAndIoT(tenant);
-  renderHoldingView();
-}
-
-window.addEventListener("DOMContentLoaded", () => {
-  hydrateTenantInputs();
-  renderMenu();
-  renderCart();
-  recalcAll();
-});
-</script>
-</body>
-</html>

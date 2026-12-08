@@ -199,16 +199,8 @@
 
   function syncActiveViewPanels(routePath) {
     if (!hasActiveSession()) {
-      var hiddenIds = [
-        "view-caisse", "view-pos-hub", "view-holding", "view-invoices",
-        "view-hr", "view-pnl", "view-costs", "view-history",
-        "view-supply", "view-suppliers", "view-fiscal",
-        "pos-subnav", "cc-v164-module-stage", "cc-v164-route-banner",
-        "caisse-point-zero-root"
-      ];
-      for (var i = 0; i < hiddenIds.length; i += 1) {
-        setNodeVisibility(hiddenIds[i], false, "none");
-      }
+      setNodeVisibility("view-home", false, "none");
+    }
       setNodeVisibility("view-home", true, "");
       return;
     }
