@@ -4,6 +4,7 @@
   const LEDGER_KEY = "cheer_pos_ledger_v163";
   const STORE_KEY_V4 = "lexwallet_tenant_store_v4";
   const FALLBACK_TENANT = "CHEER-FLAGSHIP-01";
+  const MAX_RECORDS = 2000;
 
   let refreshing = false;
 
@@ -44,43 +45,122 @@
     return FALLBACK_TENANT;
   }
 
-  function collectMovements(tenantId) {
+  function isInScope(timestamp, scope) {
+    if (scope !== "day") return true;
+    try {
+      if (typeof window.isSameLocalDay === "function") {
+        return Boolean(window.isSameLocalDay(timestamp));
+      }
+      if (!timestamp) return true;
+      const d = new Date(timestamp);
+      if (Number.isNaN(d.getTime())) return true;
+      const now = new Date();
+      return (
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate()
+      );
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function resolveRecipeMap() {
+    if (window.CheerPosBridgeState && window.CheerPosBridgeState.recipeMap && typeof window.CheerPosBridgeState.recipeMap === "object") {
+      return window.CheerPosBridgeState.recipeMap;
+    }
+    return {};
+  }
+
+  function collectMovements(tenantId, scope) {
     const activeTenant = resolveTenantId(tenantId);
+    const activeScope = scope || (typeof window.currentScope === "string" ? window.currentScope : "cumul");
     const seenIds = new Set();
     const movements = [];
+    const recipeMap = resolveRecipeMap();
 
     try {
       const rawLedger = localStorage.getItem(LEDGER_KEY);
       if (rawLedger) {
         const ledger = JSON.parse(rawLedger);
+        const cancelledSaleIds = new Set(
+          (Array.isArray(ledger && ledger.sales) ? ledger.sales : [])
+            .filter((s) => s && (s.cancelled || s.is_test))
+            .map((s) => String(s.id || s.sale_id || ""))
+            .filter(Boolean)
+        );
+
         const pools = [
-          Array.isArray(ledger && ledger.ingredient_movements) ? ledger.ingredient_movements : [],
-          Array.isArray(ledger && ledger.stock_movements) ? ledger.stock_movements : []
+          Array.isArray(ledger && ledger.ingredient_movements) ? ledger.ingredient_movements.slice(0, MAX_RECORDS) : [],
+          Array.isArray(ledger && ledger.stock_movements) ? ledger.stock_movements.slice(0, MAX_RECORDS) : []
         ];
+
         pools.forEach((arr) => {
           arr.forEach((m, idx) => {
             if (!m || typeof m !== "object") return;
             if (m.is_test || m.cancelled) return;
+            const saleId = String(m.sale_id || "");
+            if (saleId && cancelledSaleIds.has(saleId)) return;
             const mTenant = String(m.tenantId || m.tenant_id || FALLBACK_TENANT);
             if (mTenant !== activeTenant) return;
-            const id = String(m.id || `${m.sale_id || "MOV"}-${m.ingredient_id || idx}`);
-            if (seenIds.has(id)) return;
-            seenIds.add(id);
+            const ts = String(m.timestamp || "");
+            if (!isInScope(ts, activeScope)) return;
 
             const ingId = String(m.ingredient_id || "");
             if (!ingId) return;
+
+            const movId = String(m.id || `${saleId || "MOV"}-${ingId}-${idx}`);
+            if (seenIds.has(movId)) return;
+            seenIds.add(movId);
+
             const qtyOut = m.qty_out !== undefined
               ? Math.max(0, Number(m.qty_out) || 0)
               : Math.max(0, -(Number(m.qty_delta) || 0));
 
             movements.push({
-              id,
-              sale_id: String(m.sale_id || ""),
+              id: movId,
+              sale_id: saleId,
               tenantId: activeTenant,
-              timestamp: String(m.timestamp || new Date().toISOString()),
+              timestamp: ts,
               ingredient_id: ingId,
-              qty_out: qtyOut,
+              qty_out: Number(qtyOut.toFixed(4)),
               reason: String(m.reason || "SALE_CONSUMPTION")
+            });
+          });
+        });
+
+        // Repli déterministe depuis les ventes du ledger si des lignes n'ont pas généré de mouvement ingrédient
+        const salesPool = Array.isArray(ledger && ledger.sales) ? ledger.sales.slice(0, MAX_RECORDS) : [];
+        salesPool.forEach((sale) => {
+          if (!sale || typeof sale !== "object" || sale.is_test || sale.cancelled) return;
+          const sTenant = String(sale.tenantId || sale.tenant_id || FALLBACK_TENANT);
+          if (sTenant !== activeTenant) return;
+          const saleId = String(sale.id || sale.sale_id || "");
+          const ts = String(sale.timestamp || "");
+          if (!isInScope(ts, activeScope)) return;
+
+          const items = Array.isArray(sale.items) ? sale.items : [];
+          items.forEach((line, lIdx) => {
+            if (!line || typeof line !== "object") return;
+            const prodId = String(line.id || line.sku || "");
+            const recipe = recipeMap[prodId];
+            if (!recipe) return;
+            const qty = Math.max(1, Number(line.qty) || 1);
+            Object.entries(recipe).forEach(([ingId, perUnit]) => {
+              const movId = `IMOV-${saleId}-${lIdx}-${ingId}`;
+              if (seenIds.has(movId)) return;
+              const delta = Number((Number(perUnit || 0) * qty).toFixed(4));
+              if (delta <= 0) return;
+              seenIds.add(movId);
+              movements.push({
+                id: movId,
+                sale_id: saleId,
+                tenantId: activeTenant,
+                timestamp: ts,
+                ingredient_id: ingId,
+                qty_out: delta,
+                reason: "SALE_CONSUMPTION_RECONCILED"
+              });
             });
           });
         });
@@ -90,11 +170,15 @@
     return movements;
   }
 
-  function computeIngredientInventory(tenantId) {
+  function computeIngredientInventory(tenantId, scope) {
     const activeTenant = resolveTenantId(tenantId);
-    const movs = collectMovements(activeTenant);
+    const activeScope = scope || (typeof window.currentScope === "string" ? window.currentScope : "cumul");
+    const movs = collectMovements(activeTenant, activeScope);
+
     const consumedByIng = {};
-    BASE_INGREDIENTS.forEach((ing) => { consumedByIng[ing.id] = 0; });
+    BASE_INGREDIENTS.forEach((ing) => {
+      consumedByIng[ing.id] = 0;
+    });
 
     movs.forEach((m) => {
       if (consumedByIng[m.ingredient_id] !== undefined) {
@@ -116,26 +200,35 @@
 
     return BASE_INGREDIENTS.map((ing) => {
       const added = Math.max(0, Number(restockMap[ing.id]) || 0);
-      const initialEffective = ing.initial + added;
+      const initialEffective = Number((ing.initial + added).toFixed(4));
       const consumed = Number((consumedByIng[ing.id] || 0).toFixed(4));
       const current = Number(Math.max(0, initialEffective - consumed).toFixed(4));
       const lowStock = current <= ing.threshold;
+      const lineFoodCost = Number((consumed * ing.unitCost).toFixed(2));
       return Object.assign({}, ing, {
         initialEffective,
         consumed,
         current,
-        lowStock
+        isLow: lowStock,
+        lowStock,
+        lineFoodCost
       });
     });
   }
 
-  function refreshStocksIngredients() {
+  function refreshStocksIngredients(explicitTenantId) {
     if (refreshing) return null;
     refreshing = true;
     try {
-      const inventory = computeIngredientInventory(resolveTenantId());
-      if (typeof window.recalcAll === "function") {
-        window.recalcAll();
+      const tenantId = resolveTenantId(explicitTenantId);
+      const scope = typeof window.currentScope === "string" ? window.currentScope : "cumul";
+      const inventory = computeIngredientInventory(tenantId, scope);
+      window.__CHEER_LATEST_INVENTORY__ = inventory;
+      if (typeof window.renderStocksAndIoT === "function" && typeof window.getActiveTenant === "function") {
+        const activeTenant = window.getActiveTenant();
+        if (activeTenant) {
+          window.renderStocksAndIoT(activeTenant);
+        }
       }
       return inventory;
     } finally {
@@ -143,8 +236,9 @@
     }
   }
 
-  window.addEventListener("cheer:sale_validated", () => {
-    refreshStocksIngredients();
+  window.addEventListener("cheer:sale_validated", (ev) => {
+    const tId = ev && ev.detail ? ev.detail.tenantId : undefined;
+    refreshStocksIngredients(tId);
   });
 
   window.CheerStocksIngredients = Object.freeze({
