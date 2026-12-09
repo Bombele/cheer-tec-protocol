@@ -210,6 +210,21 @@
       });
       observer.observe(document.body, { childList: true, subtree: true });
       setTimeout(() => observer.disconnect(), 60000);
+
+      if (typeof window !== "undefined") {
+        const syncFromRouterEvent = (ev) => {
+          if (state.isApplying) return;
+          const rawRoute = (ev && ev.detail && ev.detail.route) || window.location.hash || "caisse";
+          const matched = matchRouteId(rawRoute);
+          if (matched && !state.hiddenRoutes.has(matched) && state.activeRoute !== matched) {
+            state.activeRoute = matched;
+            state.mutationCycles = 0;
+            applyVisibility();
+          }
+        };
+        window.addEventListener("cheer:route_changed", syncFromRouterEvent);
+        window.addEventListener("hashchange", syncFromRouterEvent);
+      }
     }
   }
 })();
