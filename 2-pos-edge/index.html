@@ -1460,32 +1460,91 @@ function exportPnLCSV() {
 }
 
 function computeStockState(tenant) {
-  const realTxs = getScopedTransactions(tenant, "all_real", false);
-  const consumedMap = {};
-  INITIAL_INGREDIENTS.forEach(ing => { consumedMap[ing.id] = 0; });
+  const MAX_TX_SCAN = 2000;
+  const activeScope = typeof currentScope === "string" ? currentScope : "cumul";
+  const tenantId = tenant && typeof tenant.id === "string" && tenant.id.trim()
+    ? tenant.id.trim()
+    : "CHEER-FLAGSHIP-01";
 
-  realTxs.forEach(tx => {
-    (tx.items || []).forEach(line => {
-      const prod = MENU_ITEMS.find(m => m.id === line.id);
-      if (!prod || !prod.recipe) return;
-      Object.entries(prod.recipe).forEach(([ingId, qtyPerItem]) => {
-        if (consumedMap[ingId] !== undefined) {
-          consumedMap[ingId] += (Number(qtyPerItem) || 0) * (Number(line.qty) || 1);
-        }
-      });
-    });
+  const restockMap = (tenant && tenant.restockAdditions && typeof tenant.restockAdditions === "object")
+    ? tenant.restockAdditions
+    : {};
+
+  if (window.CheerStocksIngredients && typeof window.CheerStocksIngredients.computeInventory === "function") {
+    try {
+      const unified = window.CheerStocksIngredients.computeInventory(tenantId, activeScope);
+      if (Array.isArray(unified) && unified.length > 0) {
+        return unified.map((ing) => {
+          const initialEff = Number((Number(ing.initialEffective ?? ing.initial) || 0).toFixed(4));
+          const consumed = Number((Number(ing.consumed) || 0).toFixed(4));
+          const current = Number(Math.max(0, initialEff - consumed).toFixed(4));
+          const threshold = Number(ing.threshold) || 0;
+          const isLow = current <= threshold;
+          return {
+            id: String(ing.id),
+            name: String(ing.name),
+            unit: String(ing.unit),
+            initial: Number(ing.initial) || 0,
+            threshold,
+            unitCost: Number(ing.unitCost) || 0,
+            initialEff,
+            consumed,
+            current,
+            isLow
+          };
+        });
+      }
+    } catch (_) {}
+  }
+
+  const scopedTxs = (typeof getScopedTransactions === "function" && tenant)
+    ? getScopedTransactions(tenant, activeScope, false).slice(0, MAX_TX_SCAN)
+    : [];
+
+  const consumedMap = {};
+  (Array.isArray(INITIAL_INGREDIENTS) ? INITIAL_INGREDIENTS : []).forEach((ing) => {
+    consumedMap[ing.id] = 0;
   });
 
-  return INITIAL_INGREDIENTS.map(ing => {
-    const added = Number((tenant.restockAdditions && tenant.restockAdditions[ing.id]) || 0);
-    const initialEff = ing.initial + added;
-    const consumed = consumedMap[ing.id] || 0;
-    const current = Math.max(0, initialEff - consumed);
-    const isLow = current <= ing.threshold;
-    return { ...ing, initialEff, consumed, current, isLow };
+  for (let i = 0; i < scopedTxs.length; i++) {
+    const tx = scopedTxs[i];
+    if (!tx || typeof tx !== "object" || tx.is_test || tx.cancelled) continue;
+    const linesArr = Array.isArray(tx.items) ? tx.items : [];
+    for (let j = 0; j < linesArr.length; j++) {
+      const line = linesArr[j];
+      if (!line || typeof line !== "object") continue;
+      const prod = (Array.isArray(MENU_ITEMS) ? MENU_ITEMS : []).find(
+        (m) => m && (m.id === line.id || (line.sku && m.id === line.sku))
+      );
+      if (!prod || !prod.recipe || typeof prod.recipe !== "object") continue;
+      const qty = Math.max(1, Number(line.qty) || 1);
+      const entries = Object.entries(prod.recipe);
+      for (let k = 0; k < entries.length; k++) {
+        const [ingId, qtyPerItem] = entries[k];
+        if (Object.prototype.hasOwnProperty.call(consumedMap, ingId)) {
+          const delta = (Number(qtyPerItem) || 0) * qty;
+          if (delta > 0) consumedMap[ingId] += delta;
+        }
+      }
+    }
+  }
+
+  return (Array.isArray(INITIAL_INGREDIENTS) ? INITIAL_INGREDIENTS : []).map((ing) => {
+    const added = Math.max(0, Number(restockMap[ing.id]) || 0);
+    const initialEff = Number(((Number(ing.initial) || 0) + added).toFixed(4));
+    const consumed = Number((consumedMap[ing.id] || 0).toFixed(4));
+    const current = Number(Math.max(0, initialEff - consumed).toFixed(4));
+    const threshold = Number(ing.threshold) || 0;
+    const isLow = current <= threshold;
+    return {
+      ...ing,
+      initialEff,
+      consumed,
+      current,
+      isLow
+    };
   });
 }
-
 function renderStocksAndIoT(tenant) {
   const iot = tenant.iot || { fridgeTemp: 3.4, wineTemp: 12.8, pressTemp: 185.0, pressCycles: 0 };
   document.getElementById("iot-fridge-temp").textContent = "+" + Number(iot.fridgeTemp).toFixed(1).replace(".", ",") + " °C";
